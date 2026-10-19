@@ -26,10 +26,8 @@ tests/
   LongTerm7.Server.Tests   API 통합 테스트 (WebApplicationFactory + SQLite)
   e2e                      브라우저 E2E (헤드리스 Chrome, Node)
 samples/sample-courses.csv    여러 코스 가져오기 예제
-scripts/setup-wizard.sh       Google OAuth 설정 안내 스크립트 (로컬 개발)
-scripts/home-server-wizard.sh 집 서버(Mac) + Cloudflare Tunnel 설정 안내 스크립트
-scripts/backup-db.sh          Postgres 백업 (집 서버)
-scripts/move-user-data.sh     개발용 로그인 데이터를 Google 계정으로 옮기기
+scripts/home-server-wizard.sh 집 서버(Mac) + Cloudflare Tunnel 설정 안내. 처음에 한 번 실행한다
+scripts/home.sh               집 서버 운영 명령 (시작, 백업, 데이터 옮기기, 자동 실행)
 ```
 
 ## 빠르게 써 보기 (Google 설정 없이)
@@ -62,15 +60,13 @@ podman compose up -d --build     # http://localhost:8080
 
 항상 켜 둔 Mac에서 같은 컨테이너를 돌리고 Cloudflare Tunnel로 `https://<내 도메인>`에 공개한다. 공유기 포트는 열지 않는다. wizard가 터널 만들기, Google 로그인 주소 등록, 기존 데이터 옮기기, 자동 시작과 매일 백업까지 단계별로 안내한다. 자세한 내용은 [docs/deploy.md](docs/deploy.md)의 "운영" 절에 있다.
 
-## Google 로그인 설정
+## Google 로그인
+
+집 서버 wizard가 설정한다. 로컬 개발은 개발용 로그인으로 충분하다. 로컬에서 Google 로그인을 시험하려면 OAuth 클라이언트의 redirect URI에 `https://localhost:7174/signin-oidc`를 추가하고 다음처럼 실행한다.
 
 ```bash
-./scripts/setup-wizard.sh
-```
-
-wizard가 Google Cloud 콘솔에서 할 일을 단계별로 안내한다. 받은 Client ID와 Client secret은 `dotnet user-secrets`에 저장한다. 그다음 HTTPS로 실행한다.
-
-```bash
+dotnet user-secrets set "Auth:Google:ClientId" "<Client ID>" --project src/LongTerm7.Server
+dotnet user-secrets set "Auth:Google:ClientSecret" "<Client secret>" --project src/LongTerm7.Server
 dotnet run --project src/LongTerm7.Server --launch-profile https   # https://localhost:7174
 ```
 

@@ -42,9 +42,9 @@ podman compose down -v         # 데이터까지 지움
 - `podman compose`는 설치된 compose 도구(docker-compose 또는 podman-compose)를 호출한다.
 - 앱은 127.0.0.1:8080에만 열린다. 그래서 개발용 로그인을 켜 둔다 (`LT7_DEV_LOGIN=false`로 끈다).
 - 집 서버로 설정한 Mac에서는 `.env`의 `COMPOSE_FILE` 때문에 같은 명령이 운영 설정(아래)으로 뜬다.
-- Google 로그인을 쓰려면 `scripts/setup-wizard.sh`로 `.env`를 만든다. compose가 같은 폴더의 `.env`에서 `Auth__Google__ClientId`와 `Auth__Google__ClientSecret`을 읽는다. Google 클라이언트의 redirect URI에 `http://localhost:8080/signin-oidc`를 추가한다.
+- Google 로그인은 HTTPS가 필요해서 이 로컬 모드에서는 쓰지 않는다. 집 서버 설정(아래)에서 켠다.
 - DB 비밀번호는 `LT7_DB_PASSWORD`로 바꾼다 (기본 `longterm7`, 로컬 전용).
-- 백업: `podman compose exec db pg_dump -U longterm7 longterm7 > backup.sql`
+- 백업: `scripts/home.sh backup` (아래 "백업")
 
 ## 운영: 집 서버(Mac) + Cloudflare Tunnel
 
@@ -93,7 +93,7 @@ wizard가 8단계로 안내한다.
 ### 기존 데이터
 
 - 이 Mac에서 쓰던 데이터는 그대로 쓴다. 같은 `pgdata` 볼륨이다.
-- 다른 Mac으로 옮길 때는 원래 Mac에서 `scripts/backup-db.sh`로 백업하고, 새 Mac에서 wizard 4단계까지 마친 뒤 되돌린다.
+- 다른 Mac으로 옮길 때는 원래 Mac에서 `scripts/home.sh backup`으로 백업하고, 새 Mac에서 wizard 4단계까지 마친 뒤 되돌린다.
 
   ```bash
   podman compose exec -T db pg_restore -U longterm7 -d longterm7 --clean --if-exists < longterm7-….dump
@@ -102,9 +102,9 @@ wizard가 8단계로 안내한다.
 - 개발용 로그인으로 쌓은 데이터를 Google 계정으로 옮긴다. Google로 로그인하면 새 사용자가 생기고, 그동안의 코스와 제출 기록은 개발용 로그인 사용자(`dev:`)에 남아 있다. Google로 한 번 로그인한 뒤 실행한다.
 
   ```bash
-  scripts/move-user-data.sh --list                          # 사용자와 데이터 수
-  scripts/move-user-data.sh dev@example.com me@gmail.com    # 무엇이 옮겨질지 보기만 한다
-  scripts/move-user-data.sh dev@example.com me@gmail.com --apply
+  scripts/home.sh users                                          # 사용자와 데이터 수
+  scripts/home.sh move-user dev@example.com me@gmail.com         # 무엇이 옮겨질지 보기만 한다
+  scripts/home.sh move-user dev@example.com me@gmail.com --apply
   ```
 
   - `--apply`는 먼저 백업하고 한 트랜잭션으로 옮긴다. 시간대와 하루 시작 시각 설정도 복사한다.
@@ -112,15 +112,15 @@ wizard가 8단계로 안내한다.
 
 ### 백업
 
-- `scripts/backup-db.sh`가 `pg_dump`(custom 형식) 파일을 `~/LongTerm7-backups`에 만든다. 최근 14개만 남긴다 (`LT7_BACKUP_DIR`, `LT7_BACKUP_KEEP`로 바꾼다).
+- `scripts/home.sh backup`이 `pg_dump`(custom 형식) 파일을 `~/LongTerm7-backups`에 만든다. 최근 14개만 남긴다 (`LT7_BACKUP_DIR`, `LT7_BACKUP_KEEP`로 바꾼다).
 - LaunchAgent가 매일 04:30에 부른다. 그 시각에 잠들어 있었으면 깨어날 때 돈다.
 - 백업 폴더는 다른 디스크나 클라우드 동기화 폴더에 두는 편이 안전하다.
 
 ### 상시 실행
 
-- `scripts/home-launch-agents.sh install`이 LaunchAgent 두 개를 설치한다 (`uninstall`로 지운다). 로그는 `~/Library/Logs/com.longterm7.*.log`에 남는다.
-  - `com.longterm7.up`: 로그인할 때 `scripts/home-up.sh`를 부른다 (Podman VM 시작 → `podman compose up -d`).
-  - `com.longterm7.backup`: 매일 04:30에 `scripts/backup-db.sh`를 부른다.
+- `scripts/home.sh autostart on`이 LaunchAgent 두 개를 설치한다 (`off`로 지운다). 로그는 `~/Library/Logs/com.longterm7.*.log`에 남는다.
+  - `com.longterm7.up`: 로그인할 때 `scripts/home.sh up`을 부른다 (Podman VM 시작 → `podman compose up -d`).
+  - `com.longterm7.backup`: 매일 04:30에 `scripts/home.sh backup`을 부른다.
 - 시스템 설정
   - Energy에서 "Prevent automatic sleeping when the display is off"와 "Start up automatically after a power failure"를 켠다.
   - Users & Groups에서 "Automatically log in as"를 정해야 재시동 뒤에도 LaunchAgent가 돈다. FileVault가 켜져 있으면 자동 로그인이 안 되므로 정전 뒤에는 직접 로그인해야 한다.
@@ -143,7 +143,7 @@ podman compose ps                           # 상태
 - 따로 띄운 시험용 스택에서 cloudflared와 같은 요청(`Host: <공개 주소>`, `X-Forwarded-Proto: https`)을 compose 네트워크 안에서 앱에 보냈다.
   - Google 로그인만 켜져 있고 개발용 로그인은 404다.
   - Google로 보내는 `redirect_uri`가 `https://<공개 주소>/signin-oidc`다. 서버 테스트(`GoogleOidcTests`)도 같은 것을 확인한다.
-- `move-user-data.sh`: 목록, 미리 보기, 없는 사용자, 이메일이 겹치는 사용자, 같은 사용자, 코스 이름 충돌(전체 취소), 실제 이동. `backup-db.sh`로 만든 파일을 `pg_restore`로 되돌렸다.
+- `home.sh move-user`: 목록, 미리 보기, 없는 사용자, 이메일이 겹치는 사용자, 같은 사용자, 코스 이름 충돌(전체 취소), 실제 이동. `home.sh backup`으로 만든 파일을 `pg_restore`로 되돌렸고, 오래된 백업이 지워진다.
 - LaunchAgent plist가 `plutil -lint`를 통과한다.
 - 아직 안 한 것: 실제 터널 연결과 실제 Google 로그인. 사용자의 Cloudflare와 Google 계정이 필요해서 wizard를 실행할 때 확인한다.
 

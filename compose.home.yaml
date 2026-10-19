@@ -9,8 +9,8 @@ services:
     environment:
       # 인터넷에 열리므로 개발용 로그인은 .env 값과 상관없이 끈다.
       Auth__DevLogin: "false"
-      Auth__Google__ClientId: ${Auth__Google__ClientId:?scripts/setup-wizard.sh로 Google 로그인을 먼저 설정하세요}
-      Auth__Google__ClientSecret: ${Auth__Google__ClientSecret:?scripts/setup-wizard.sh로 Google 로그인을 먼저 설정하세요}
+      Auth__Google__ClientId: ${Auth__Google__ClientId:?scripts/home-server-wizard.sh로 Google 로그인 값을 먼저 넣으세요}
+      Auth__Google__ClientSecret: ${Auth__Google__ClientSecret:?scripts/home-server-wizard.sh로 Google 로그인 값을 먼저 넣으세요}
     # 호스트에 포트를 열지 않는다. cloudflared만 compose 네트워크 안에서 app:8080으로 들어온다.
     # 서버는 X-Forwarded-*를 믿으므로 프록시를 거치지 않는 입구를 남기지 않는다.
     ports: !reset []

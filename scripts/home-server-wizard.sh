@@ -314,24 +314,24 @@ say "지금까지의 데이터는 개발용 로그인 사용자의 것입니다.
 open_url "https://$LT7_PUBLIC_HOST/"
 step "'Google로 로그인'으로 한 번 로그인합니다. 처음에는 빈 화면이 정상입니다."
 pause "로그인했으면 Enter"
-scripts/move-user-data.sh --list || warn "사용자 목록을 읽지 못했습니다."
+scripts/home.sh users || warn "사용자 목록을 읽지 못했습니다."
 if confirm "개발용 로그인 사용자(dev)의 코스와 제출 기록을 Google 사용자(google)로 옮길까요?"; then
   ask MOVE_FROM "옮길 사용자 (위 목록의 Id 또는 이메일):"
   ask MOVE_TO "받을 사용자 (위 목록의 Id 또는 이메일):"
-  if scripts/move-user-data.sh "$MOVE_FROM" "$MOVE_TO" && confirm "위 내용대로 옮길까요? (먼저 백업합니다)"; then
-    scripts/move-user-data.sh "$MOVE_FROM" "$MOVE_TO" --apply || warn "옮기지 못했습니다. 위 오류를 보세요. 데이터는 그대로입니다."
+  if scripts/home.sh move-user "$MOVE_FROM" "$MOVE_TO" && confirm "위 내용대로 옮길까요? (먼저 백업합니다)"; then
+    scripts/home.sh move-user "$MOVE_FROM" "$MOVE_TO" --apply || warn "옮기지 못했습니다. 위 오류를 보세요. 데이터는 그대로입니다."
   fi
 else
-  note "나중에 옮기려면: scripts/move-user-data.sh --list"
+  note "나중에 옮기려면: scripts/home.sh users, scripts/home.sh move-user FROM TO"
 fi
 
 stage "Mac을 서버로 두기"
 say "LaunchAgent 두 개: 로그인하면 Podman VM과 컨테이너를 띄우고, 매일 04:30에 DB를 백업합니다."
-note "백업 위치: ${LT7_BACKUP_DIR:-$HOME/LongTerm7-backups} (최근 14개). 지울 때: scripts/home-launch-agents.sh uninstall"
+note "백업 위치: ${LT7_BACKUP_DIR:-$HOME/LongTerm7-backups} (최근 14개). 끌 때: scripts/home.sh autostart off"
 if confirm "LaunchAgent를 설치할까요?"; then
-  scripts/home-launch-agents.sh install
+  scripts/home.sh autostart on
 else
-  SKIPPED+=("자동 시작과 백업: scripts/home-launch-agents.sh install")
+  SKIPPED+=("자동 시작과 백업: scripts/home.sh autostart on")
 fi
 say "시스템 설정에서 잠자기와 재시동을 정합니다:"
 step "Energy: 'Prevent automatic sleeping when the display is off'와 'Start up automatically after a power failure'를 켭니다."
