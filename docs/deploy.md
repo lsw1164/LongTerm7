@@ -72,7 +72,7 @@ wizard가 8단계로 안내한다.
 2. Google OAuth Client ID와 secret을 `.env`에 넣는다.
 3. Cloudflare 대시보드(Networking → Tunnels)에서 터널을 만들고 토큰을 `.env`에 넣는다.
 4. `.env`에 `COMPOSE_FILE=compose.yaml:compose.home.yaml`을 쓰고 컨테이너를 다시 만든다.
-5. 터널에 공개 주소(Published application, Service URL `http://app:8080`)를 붙이고 Always Use HTTPS를 켠다. `https://<주소>/healthz`를 확인한다.
+5. 터널에 공개 주소(Published application, Service URL `http://app:8080`)를 붙이고 Always Use HTTPS를 켠다 (SSL/TLS 암호화 모드가 Off면 이 설정이 보이지 않는다). `https://<주소>/healthz`를 확인한다.
 6. Google 클라이언트에 `https://<주소>/signin-oidc`를 넣고, 앱을 Testing에서 In production으로 게시한다.
 7. Google로 한 번 로그인한 뒤 개발용 로그인 사용자의 데이터를 옮긴다 (아래 "기존 데이터").
 8. LaunchAgent(자동 시작, 매일 백업)를 설치하고 잠자기와 재시동 설정을 안내한다.
@@ -132,6 +132,8 @@ git pull && podman compose up -d --build   # 새 버전 배포 (시작할 때 �
 podman compose logs -f app cloudflared      # 로그
 podman compose ps                           # 상태
 ```
+
+로컬 모드로 되돌리기: `.env`에서 `COMPOSE_FILE` 줄을 지우고 `podman compose up -d --remove-orphans`를 실행한다. cloudflared가 빠지고 `http://localhost:8080`과 개발용 로그인이 돌아온다. 데이터는 그대로다.
 
 누구나 가입할 수 있다. 악용이 보이면 Cloudflare의 WAF나 Rate limiting 규칙을 그 주소에 건다.
 

@@ -260,6 +260,7 @@ stage "컨테이너 실행"
 write_env COMPOSE_FILE "compose.yaml:compose.home.yaml"
 say "이제 이 폴더의 'podman compose'는 compose.home.yaml을 같이 씁니다."
 note "개발용 로그인 끔, localhost:8080 닫힘, cloudflared 추가. 데이터(pgdata 볼륨)는 그대로 씁니다."
+note "되돌리기: .env에서 COMPOSE_FILE 줄을 지우고 'podman compose up -d --remove-orphans' (로컬 모드, 데이터 그대로)."
 if confirm "지금 이미지를 빌드하고 컨테이너를 다시 만들까요?"; then
   podman compose up -d --build
 else
@@ -278,10 +279,11 @@ ask LT7_PUBLIC_HOST "공개 주소의 호스트 이름 (예: lt7.example.com):"
 LT7_PUBLIC_HOST="${LT7_PUBLIC_HOST#https://}"
 LT7_PUBLIC_HOST="${LT7_PUBLIC_HOST%%/*}"
 write_env LT7_PUBLIC_HOST "$LT7_PUBLIC_HOST"
-step "그 도메인의 SSL/TLS → Edge Certificates에서 'Always Use HTTPS'를 켭니다."
+step "그 도메인의 SSL/TLS → Overview에서 암호화 모드가 Off가 아닌지 확인합니다 (Off면 다음 설정이 보이지 않습니다)."
+step "SSL/TLS → Edge Certificates에서 'Always Use HTTPS'를 켭니다."
 note "http로 들어온 사람도 https로 보냅니다. 꺼져 있으면 http 주소에서 Google 로그인이 실패합니다."
 pause "다 했으면 Enter"
-say "https://$LT7_PUBLIC_HOST/healthz 를 확인합니다 (최대 1분)..."
+say "https://$LT7_PUBLIC_HOST/healthz 를 확인합니다 (최대 몇 분)..."
 healthy=""
 for _ in {1..30}; do
   if curl -fsS --max-time 5 "https://$LT7_PUBLIC_HOST/healthz" >/dev/null 2>&1; then healthy=1; break; fi
