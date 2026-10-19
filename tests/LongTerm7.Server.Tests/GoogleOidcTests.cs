@@ -157,9 +157,9 @@ public sealed class GoogleOidcTests : IDisposable
     }
 
     [Fact]
-    public async Task Redirect_uri_uses_the_public_host_behind_cloudflare_tunnel()
+    public async Task Redirect_uri_uses_the_public_host_behind_https_proxy()
     {
-        // cloudflared는 공개 주소를 Host로 그대로 넘기고, Cloudflare가 X-Forwarded-Proto: https를 붙인다. 앱까지는 http다.
+        // Tailscale Funnel(과 Cloudflare Tunnel)은 공개 주소를 Host로 그대로 넘기고 X-Forwarded-Proto: https를 붙인다. 앱까지는 http다.
         var client = _host.CreateClient(new() { BaseAddress = new Uri("http://lt7.example.com"), AllowAutoRedirect = false });
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/login?returnUrl=%2F");
         request.Headers.Add("X-Forwarded-Proto", "https");

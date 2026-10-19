@@ -205,11 +205,11 @@ TOTAL_STAGES=8
 # .env는 compose가 읽는 값과 이 wizard가 기억하는 값이 함께 있는 곳이다 (git에 올리지 않는다).
 cd "$(dirname "$0")/.."
 
-banner "LongTerm7 집 서버 (Mac + Cloudflare Tunnel)"
+banner "LongTerm7 집 서버 (Mac + Tailscale Funnel)"
 
 stage "준비물 확인"
-say "이 Mac에서 LongTerm7을 컨테이너로 돌리고 Cloudflare Tunnel로 https://<내 도메인>에 공개합니다."
-say "공유기 포트는 열지 않습니다. 이 Mac의 cloudflared가 Cloudflare 쪽으로 먼저 연결합니다."
+say "이 Mac에서 LongTerm7을 컨테이너로 돌리고 Tailscale Funnel로 https://longterm7.<tailnet>.ts.net 에 공개합니다."
+say "공유기 포트는 열지 않고 도메인도 필요 없습니다. 이 Mac의 tailscale 컨테이너가 Tailscale 쪽으로 먼저 연결합니다."
 if ! command -v podman >/dev/null 2>&1; then
   warn "podman이 없습니다. 'brew install podman docker-compose' 뒤 다시 실행하세요."
   exit 1
@@ -225,7 +225,7 @@ if [[ -z "$compose_version" || "$(printf '%s\n' 2.24.0 "$compose_version" | sort
   exit 1
 fi
 say "${GREEN}✓${RESET} podman, Podman VM, Docker Compose $compose_version"
-note "DNS가 Cloudflare에 있는 도메인이 하나 있어야 합니다."
+note "Tailscale 계정이 필요합니다 (무료 Personal 플랜, Google 계정으로 가입할 수 있습니다)."
 pause "계속하려면 Enter"
 
 stage "Google 로그인 값"
@@ -245,57 +245,68 @@ write_env Auth__Google__ClientId "$Auth__Google__ClientId"
 write_env Auth__Google__ClientSecret "$Auth__Google__ClientSecret"
 note "redirect URI는 공개 주소를 정한 뒤 6단계에서 넣습니다."
 
-stage "Cloudflare: 터널 만들기"
-open_url "https://dash.cloudflare.com/"
-step "계정을 고른 뒤 Networking → Tunnels로 갑니다."
-step "'Create Tunnel'을 누르고 이름(예: longterm7)을 넣은 뒤 다시 'Create Tunnel'을 누릅니다."
-step "Setup Environment에서 Docker를 고릅니다."
-step "Install and Run에 나온 명령에서 '--token' 뒤의 긴 문자열만 복사합니다."
-note "그 명령은 실행하지 않습니다. 다음 단계에서 compose가 같은 일을 합니다. 대시보드 창은 열어 두세요."
-ask_secret CLOUDFLARE_TUNNEL_TOKEN "터널 토큰 (입력이 보이지 않습니다):"
-[[ "$CLOUDFLARE_TUNNEL_TOKEN" == eyJ* ]] || warn "보통 토큰은 'eyJ'로 시작합니다. 명령 전체가 아니라 토큰만 붙여 넣었는지 확인하세요."
-write_env CLOUDFLARE_TUNNEL_TOKEN "$CLOUDFLARE_TUNNEL_TOKEN"
+stage "Tailscale: 계정과 HTTPS 인증서"
+say "Tailscale Funnel이 https://longterm7.<tailnet>.ts.net 주소를 무료로 줍니다. 도메인이 필요 없습니다."
+open_url "https://login.tailscale.com/start"
+step "Google 계정 등으로 가입하거나 로그인합니다. 기기 추가 안내가 나오면 건너뛰어도 됩니다."
+open_url "https://login.tailscale.com/admin/dns"
+step "DNS 화면에서 MagicDNS가 켜져 있는지 확인합니다 (꺼져 있으면 'Enable MagicDNS')."
+step "같은 화면의 HTTPS Certificates에서 'Enable HTTPS'를 누릅니다. Funnel은 이것이 있어야 됩니다."
+pause "다 했으면 Enter"
 
-stage "컨테이너 실행"
+stage "Tailscale: 인증 키"
+open_url "https://login.tailscale.com/admin/settings/keys"
+step "'Generate auth key...'를 누릅니다. Reusable 끔, Ephemeral 끔, Tags 없음으로 두고 'Generate key'."
+note "이 키는 컨테이너가 처음 한 번 로그인할 때만 씁니다. 그 뒤로는 tsstate 볼륨에 저장된 상태를 씁니다."
+ask_secret TS_AUTHKEY "인증 키 (tskey-auth-로 시작, 입력이 보이지 않습니다):"
+[[ "$TS_AUTHKEY" == tskey-* ]] || warn "보통 키는 'tskey-'로 시작합니다. 키 전체를 붙여 넣었는지 확인하세요."
+write_env TS_AUTHKEY "$TS_AUTHKEY"
+
+stage "컨테이너 실행과 공개 주소"
 write_env COMPOSE_FILE "compose.yaml:compose.home.yaml"
 say "이제 이 폴더의 'podman compose'는 compose.home.yaml을 같이 씁니다."
-note "개발용 로그인 끔, localhost:8080 닫힘, cloudflared 추가. 데이터(pgdata 볼륨)는 그대로 씁니다."
+note "개발용 로그인 끔, localhost:8080 닫힘, tailscale 추가. 데이터(pgdata 볼륨)는 그대로 씁니다."
 note "되돌리기: .env에서 COMPOSE_FILE 줄을 지우고 'podman compose up -d --remove-orphans' (로컬 모드, 데이터 그대로)."
 if confirm "지금 이미지를 빌드하고 컨테이너를 다시 만들까요?"; then
   podman compose up -d --build
 else
   SKIPPED+=("컨테이너 실행: podman compose up -d --build")
 fi
-step "Cloudflare 대시보드에서 터널이 연결됐다고 나오면 'Continue'를 누릅니다."
-note "연결되지 않으면 'podman compose logs cloudflared'로 원인을 봅니다."
-pause "다 했으면 Enter"
-
-stage "Cloudflare: 공개 주소 연결"
-step "터널의 Routes에서 'Add route' → 'Published application'을 고릅니다 (Continue 다음 화면일 수도 있습니다)."
-step "Hostname: 서브도메인(예: lt7)을 넣고 드롭다운에서 도메인을 고릅니다."
-step "Service URL: http://app:8080   (compose 네트워크 안에서 cloudflared가 앱을 부르는 주소)"
-step "'Add route'를 누릅니다."
-ask LT7_PUBLIC_HOST "공개 주소의 호스트 이름 (예: lt7.example.com):"
-LT7_PUBLIC_HOST="${LT7_PUBLIC_HOST#https://}"
-LT7_PUBLIC_HOST="${LT7_PUBLIC_HOST%%/*}"
+say "Tailscale 로그인과 Funnel을 기다립니다 (최대 1분)..."
+funnel=""
+for _ in {1..20}; do
+  funnel=$(podman compose exec -T tailscale tailscale funnel status 2>/dev/null || true)
+  [[ "$funnel" == *"Funnel on"* ]] && break
+  sleep 3
+done
+LT7_PUBLIC_HOST=$(printf '%s\n' "$funnel" | grep -oE 'https://[a-z0-9.-]+\.ts\.net' | head -n1 | sed 's#https://##' || true)
+if [[ -z "$LT7_PUBLIC_HOST" ]]; then
+  warn "공개 주소를 얻지 못했습니다. 'podman compose logs tailscale'을 보고, 고친 뒤 이 wizard를 다시 실행하세요."
+  exit 1
+fi
 write_env LT7_PUBLIC_HOST "$LT7_PUBLIC_HOST"
-step "그 도메인의 SSL/TLS → Overview에서 암호화 모드가 Off가 아닌지 확인합니다 (Off면 다음 설정이 보이지 않습니다)."
-step "SSL/TLS → Edge Certificates에서 'Always Use HTTPS'를 켭니다."
-note "http로 들어온 사람도 https로 보냅니다. 꺼져 있으면 http 주소에서 Google 로그인이 실패합니다."
-pause "다 했으면 Enter"
-say "https://$LT7_PUBLIC_HOST/healthz 를 확인합니다 (최대 몇 분)..."
+if [[ "$funnel" != *"Funnel on"* ]]; then
+  warn "주소는 생겼지만 Funnel이 꺼져 있어 인터넷에서는 열리지 않습니다."
+  open_url "https://login.tailscale.com/admin/acls"
+  step "Access controls의 nodeAttrs에 funnel이 있어야 합니다. 예: {\"target\": [\"autogroup:member\"], \"attr\": [\"funnel\"]}"
+  pause "고쳤으면 Enter"
+fi
+say "https://$LT7_PUBLIC_HOST/healthz 를 확인합니다. 처음에는 DNS와 인증서 때문에 10분까지 걸릴 수 있습니다..."
 healthy=""
-for _ in {1..30}; do
+for _ in {1..60}; do
   if curl -fsS --max-time 5 "https://$LT7_PUBLIC_HOST/healthz" >/dev/null 2>&1; then healthy=1; break; fi
-  sleep 2
+  sleep 5
 done
 if [[ -n "$healthy" ]]; then
   say "${GREEN}✓${RESET} https://$LT7_PUBLIC_HOST 에서 앱이 응답합니다."
 else
-  warn "응답이 없습니다. DNS가 퍼지는 데 몇 분 걸릴 수 있습니다. 'podman compose logs cloudflared app'을 확인하세요."
+  warn "아직 응답이 없습니다. 몇 분 뒤 브라우저로 열어 보고, 안 되면 'podman compose logs tailscale app'을 확인하세요."
   SKIPPED+=("https://$LT7_PUBLIC_HOST/healthz 응답 확인")
 fi
-pause "계속하려면 Enter"
+open_url "https://login.tailscale.com/admin/machines"
+step "Machines에서 longterm7 기기의 '...' 메뉴 → 'Disable key expiry'를 누릅니다."
+note "끄지 않으면 몇 달 뒤 기기 키가 만료되어 공개 주소가 멈춥니다."
+pause "다 했으면 Enter"
 
 stage "Google: 공개 주소 등록과 앱 게시"
 open_url "https://console.cloud.google.com/auth/clients"

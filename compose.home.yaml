@@ -1,4 +1,5 @@
-# 집 서버(항상 켜 둔 Mac)에서 Cloudflare Tunnel로 공개한다 (docs/deploy.md "집 서버 + Cloudflare Tunnel").
+# 집 서버(항상 켜 둔 Mac)에서 Tailscale Funnel로 공개한다 (docs/deploy.md "집 서버 + Tailscale Funnel").
+# 주소는 https://longterm7.<tailnet>.ts.net 이다. 도메인이 없어도 된다.
 # compose.yaml 위에 겹쳐 쓴다. 프로젝트 이름이 같아서 pgdata 볼륨(기존 데이터)을 그대로 쓴다.
 #   podman compose -f compose.yaml -f compose.home.yaml up -d --build
 # scripts/home-server-wizard.sh가 .env에 COMPOSE_FILE=compose.yaml:compose.home.yaml을 써 두므로
@@ -11,16 +12,39 @@ services:
       Auth__DevLogin: "false"
       Auth__Google__ClientId: ${Auth__Google__ClientId:?scripts/home-server-wizard.sh로 Google 로그인 값을 먼저 넣으세요}
       Auth__Google__ClientSecret: ${Auth__Google__ClientSecret:?scripts/home-server-wizard.sh로 Google 로그인 값을 먼저 넣으세요}
-    # 호스트에 포트를 열지 않는다. cloudflared만 compose 네트워크 안에서 app:8080으로 들어온다.
+    # 호스트에 포트를 열지 않는다. tailscale만 compose 네트워크 안에서 app:8080으로 들어온다.
     # 서버는 X-Forwarded-*를 믿으므로 프록시를 거치지 않는 입구를 남기지 않는다.
     ports: !reset []
 
-  cloudflared:
-    image: docker.io/cloudflare/cloudflared:2026.9.3
-    command: tunnel --no-autoupdate run
+  tailscale:
+    image: docker.io/tailscale/tailscale:v1.102.5
     environment:
-      # Cloudflare 대시보드에서 만든 터널의 토큰. 명령줄 대신 환경 변수로 넘겨서 프로세스 목록에 보이지 않게 한다.
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?scripts/home-server-wizard.sh로 터널 토큰을 먼저 넣으세요}
+      TS_AUTHKEY: ${TS_AUTHKEY:?scripts/home-server-wizard.sh로 Tailscale 인증 키를 먼저 넣으세요}
+      TS_HOSTNAME: longterm7
+      TS_STATE_DIR: /var/lib/tailscale
+      # 처음 한 번만 인증 키로 로그인하고, 그 뒤로는 저장된 상태를 쓴다. 키가 만료돼도 재시동 뒤에 다시 붙는다.
+      TS_AUTH_ONCE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    configs:
+      - source: tailscale-serve
+        target: /config/serve.json
+    volumes:
+      # 이 볼륨이 Tailscale 기기 신원이다. 지우면 새 기기가 되어 주소가 바뀌고 Google redirect URI도 다시 넣어야 한다.
+      - tsstate:/var/lib/tailscale
     depends_on:
       - app
     restart: unless-stopped
+
+configs:
+  # Funnel: 인터넷의 https://<이 기기>.<tailnet>.ts.net 을 app:8080으로 넘긴다.
+  # ${TS_CERT_DOMAIN}은 tailscale 컨테이너가 이 기기의 주소로 바꾼다 ($$는 compose가 건드리지 않게 하는 표기).
+  tailscale-serve:
+    content: |
+      {
+        "TCP": { "443": { "HTTPS": true } },
+        "Web": { "$${TS_CERT_DOMAIN}:443": { "Handlers": { "/": { "Proxy": "http://app:8080" } } } },
+        "AllowFunnel": { "$${TS_CERT_DOMAIN}:443": true }
+      }
+
+volumes:
+  tsstate:

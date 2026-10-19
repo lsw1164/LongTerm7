@@ -1,6 +1,6 @@
 # 배포
 
-운영은 집 서버(항상 켜 둔 Mac)에서 Podman으로 서버와 Postgres를 돌리고 Cloudflare Tunnel로 공개한다 (2026-10-19 결정, docs/design.md D6). 앱은 다음 두 가지만 있으면 어디서나 돈다.
+운영은 집 서버(항상 켜 둔 Mac)에서 Podman으로 서버와 Postgres를 돌리고 Tailscale Funnel로 공개한다 (2026-10-19 결정, docs/design.md D6). 앱은 다음 두 가지만 있으면 어디서나 돈다.
 
 - Docker 이미지 하나: 루트의 `Dockerfile`. ASP.NET Core 서버가 Blazor 클라이언트와 `/api`를 같은 origin에서 서빙한다.
 - DB 연결: SQLite 파일 또는 Postgres.
@@ -46,19 +46,21 @@ podman compose down -v         # 데이터까지 지움
 - DB 비밀번호는 `LT7_DB_PASSWORD`로 바꾼다 (기본 `longterm7`, 로컬 전용).
 - 백업: `scripts/home.sh backup` (아래 "백업")
 
-## 운영: 집 서버(Mac) + Cloudflare Tunnel
+## 운영: 집 서버(Mac) + Tailscale Funnel
 
-2026-10-19에 정했다 (docs/design.md D6). 항상 켜 둔 Mac에서 `compose.yaml`의 컨테이너를 그대로 돌리고, Cloudflare Tunnel로 `https://<내 도메인>`에 공개한다. 누구나 Google 계정으로 가입할 수 있다.
+2026-10-19에 정했다 (docs/design.md D6). 항상 켜 둔 Mac에서 `compose.yaml`의 컨테이너를 그대로 돌리고, Tailscale Funnel로 `https://longterm7.<tailnet>.ts.net`에 공개한다. 누구나 Google 계정으로 가입할 수 있다.
 
 ```
-브라우저 ──HTTPS──▶ Cloudflare ◀──터널── cloudflared ──http──▶ app:8080 ──▶ db
-                                        └────── Mac의 Podman (compose) ──────┘
+브라우저 ──HTTPS──▶ Tailscale Funnel ◀── tailscale ──http──▶ app:8080 ──▶ db
+                                       └──── Mac의 Podman (compose) ────┘
 ```
 
-- 공유기 포트를 열지 않고 고정 IP도 필요 없다. cloudflared가 Cloudflare 쪽으로 먼저 연결한다.
-- HTTPS 인증서는 Cloudflare가 맡는다. 앱까지는 compose 네트워크 안의 http다.
-- 비용: 터널은 무료다. DNS가 Cloudflare에 있는 도메인만 있으면 된다.
+- 도메인이 필요 없다. 주소는 Tailscale이 주는 `<기기 이름>.<tailnet>.ts.net`이고, 기기 신원(`tsstate` 볼륨)이 남아 있는 동안 바뀌지 않는다.
+- 공유기 포트를 열지 않고 고정 IP도 필요 없다. tailscale 컨테이너가 Tailscale 쪽으로 먼저 연결한다.
+- HTTPS 인증서는 Tailscale이 맡는다. 앱까지는 compose 네트워크 안의 http다. Funnel은 `Host`를 그대로 넘기고 `X-Forwarded-Proto: https`를 붙인다.
+- 비용: 무료 Personal 플랜으로 된다. Funnel은 베타이고 대역폭 제한이 있다 (수치는 공개하지 않는다).
 - DB는 같은 Mac의 Postgres 컨테이너다. Cloudflare D1은 EF Core provider가 없어서 쓰지 않는다 (D7).
+- 도메인을 사게 되면 Cloudflare Tunnel로 바꿀 수 있다. 그 설정(cloudflared 서비스와 wizard)은 커밋 `de05d6f`에 있다.
 
 ### 처음 설정
 
@@ -70,23 +72,26 @@ wizard가 8단계로 안내한다.
 
 1. podman, Podman VM, Docker Compose 2.24 이상을 확인한다.
 2. Google OAuth Client ID와 secret을 `.env`에 넣는다.
-3. Cloudflare 대시보드(Networking → Tunnels)에서 터널을 만들고 토큰을 `.env`에 넣는다.
-4. `.env`에 `COMPOSE_FILE=compose.yaml:compose.home.yaml`을 쓰고 컨테이너를 다시 만든다.
-5. 터널에 공개 주소(Published application, Service URL `http://app:8080`)를 붙이고 Always Use HTTPS를 켠다 (SSL/TLS 암호화 모드가 Off면 이 설정이 보이지 않는다). `https://<주소>/healthz`를 확인한다.
+3. Tailscale에 가입하고 DNS 화면에서 MagicDNS와 HTTPS 인증서를 켠다. Funnel은 HTTPS 인증서가 있어야 된다.
+4. 인증 키(Reusable 끔, Ephemeral 끔, 태그 없음)를 만들어 `.env`의 `TS_AUTHKEY`에 넣는다.
+5. `.env`에 `COMPOSE_FILE=compose.yaml:compose.home.yaml`을 쓰고 컨테이너를 다시 만든다. `tailscale funnel status`에서 공개 주소를 읽어 `.env`의 `LT7_PUBLIC_HOST`에 쓰고 `https://<주소>/healthz`를 확인한다 (처음에는 DNS와 인증서 때문에 10분까지 걸릴 수 있다). 마지막으로 Machines에서 그 기기의 key expiry를 끈다.
 6. Google 클라이언트에 `https://<주소>/signin-oidc`를 넣고, 앱을 Testing에서 In production으로 게시한다.
 7. Google로 한 번 로그인한 뒤 개발용 로그인 사용자의 데이터를 옮긴다 (아래 "기존 데이터").
 8. LaunchAgent(자동 시작, 매일 백업)를 설치하고 잠자기와 재시동 설정을 안내한다.
 
-`.env`는 git에 올리지 않는다 (`.gitignore`). 터널 토큰과 Google secret이 들어 있다.
+`.env`는 git에 올리지 않는다 (`.gitignore`). Tailscale 인증 키와 Google secret이 들어 있다.
 
 ### compose.home.yaml이 바꾸는 것
 
 `compose.yaml` 위에 겹쳐 쓰는 파일이다. 프로젝트 이름이 같아서 `pgdata` 볼륨을 그대로 쓴다.
 
 - 개발용 로그인을 `.env` 값과 상관없이 끈다.
-- Google Client ID, secret, 터널 토큰이 없으면 compose가 시작하지 않는다.
-- 앱 포트(`127.0.0.1:8080`)를 열지 않는다 (`ports: !reset []`, Docker Compose 2.24 이상). 서버가 `X-Forwarded-*`를 믿으므로 cloudflared를 거치지 않는 입구를 두지 않는다.
-- `cloudflared` 컨테이너를 더한다. 토큰은 명령줄이 아니라 `TUNNEL_TOKEN` 환경 변수로 넘긴다.
+- Google Client ID, secret, Tailscale 인증 키가 없으면 compose가 시작하지 않는다.
+- 앱 포트(`127.0.0.1:8080`)를 열지 않는다 (`ports: !reset []`, Docker Compose 2.24 이상). 서버가 `X-Forwarded-*`를 믿으므로 tailscale을 거치지 않는 입구를 두지 않는다.
+- `tailscale` 컨테이너를 더한다.
+  - 처음 한 번만 인증 키로 로그인한다 (`TS_AUTH_ONCE`). 그 뒤로는 `tsstate` 볼륨에 저장된 상태를 쓰므로 인증 키가 만료돼도 재시동 뒤에 다시 붙는다.
+  - Funnel 설정(serve.json)은 compose의 `configs`에 들어 있다. 인터넷의 443 포트를 `http://app:8080`으로 넘긴다.
+  - `podman compose down -v`는 `tsstate`도 지운다. 그러면 새 기기가 되어 주소가 바뀌고, Google redirect URI를 다시 넣어야 한다.
 
 `.env`의 `COMPOSE_FILE` 덕분에 그 뒤로는 `podman compose up -d`, `podman compose logs -f`만 쓰면 된다.
 
@@ -129,23 +134,26 @@ wizard가 8단계로 안내한다.
 
 ```bash
 git pull && podman compose up -d --build   # 새 버전 배포 (시작할 때 마이그레이션 적용)
-podman compose logs -f app cloudflared      # 로그
+podman compose logs -f app tailscale        # 로그
+podman compose exec tailscale tailscale funnel status   # 공개 주소와 Funnel 상태
 podman compose ps                           # 상태
 ```
 
-로컬 모드로 되돌리기: `.env`에서 `COMPOSE_FILE` 줄을 지우고 `podman compose up -d --remove-orphans`를 실행한다. cloudflared가 빠지고 `http://localhost:8080`과 개발용 로그인이 돌아온다. 데이터는 그대로다.
+로컬 모드로 되돌리기: `.env`에서 `COMPOSE_FILE` 줄을 지우고 `podman compose up -d --remove-orphans`를 실행한다. tailscale이 빠지고 `http://localhost:8080`과 개발용 로그인이 돌아온다. 다시 운영 모드로 가면 같은 주소로 돌아온다 (`tsstate` 볼륨). 데이터는 그대로다.
 
-누구나 가입할 수 있다. 악용이 보이면 Cloudflare의 WAF나 Rate limiting 규칙을 그 주소에 건다.
+누구나 가입할 수 있다. Funnel에는 WAF나 속도 제한 기능이 없다. 악용이 보이면 도메인을 사서 Cloudflare Tunnel(위)로 옮기는 것이 다음 단계다.
 
 ### 확인한 것
 
 - `.env`의 `COMPOSE_FILE`로 override가 적용된다. 개발용 로그인이 꺼지고, 앱 포트가 열리지 않고, 필요한 값이 없으면 시작하지 않는다.
-- 따로 띄운 시험용 스택에서 cloudflared와 같은 요청(`Host: <공개 주소>`, `X-Forwarded-Proto: https`)을 compose 네트워크 안에서 앱에 보냈다.
+- Tailscale 소스(`ipn/ipnlocal/serve.go`)에서 Funnel 프록시가 `Host`를 그대로 두고 `X-Forwarded-Proto: https`와 `X-Forwarded-Host`를 붙이며, 백엔드에는 시스템 네트워크로 접속하는 것(그래서 `app:8080`이 된다)을 확인했다.
+- serve.json이 `configs`로 컨테이너의 `/config/serve.json`에 들어가고 `${TS_CERT_DOMAIN}`이 그대로 남는다 (컨테이너가 기기 주소로 바꾼다).
+- 따로 띄운 시험용 스택에서, tailscale 이미지 컨테이너가 Funnel과 같은 헤더(`Host: <공개 주소>`, `X-Forwarded-Proto: https`)로 compose 네트워크의 `app:8080`에 요청을 보냈다.
   - Google 로그인만 켜져 있고 개발용 로그인은 404다.
   - Google로 보내는 `redirect_uri`가 `https://<공개 주소>/signin-oidc`다. 서버 테스트(`GoogleOidcTests`)도 같은 것을 확인한다.
 - `home.sh move-user`: 목록, 미리 보기, 없는 사용자, 이메일이 겹치는 사용자, 같은 사용자, 코스 이름 충돌(전체 취소), 실제 이동. `home.sh backup`으로 만든 파일을 `pg_restore`로 되돌렸고, 오래된 백업이 지워진다.
 - LaunchAgent plist가 `plutil -lint`를 통과한다.
-- 아직 안 한 것: 실제 터널 연결과 실제 Google 로그인. 사용자의 Cloudflare와 Google 계정이 필요해서 wizard를 실행할 때 확인한다.
+- 아직 안 한 것: 실제 Funnel 연결과 실제 Google 로그인. 사용자의 Tailscale과 Google 계정이 필요해서 wizard를 실행할 때 확인한다. Google이 `ts.net` 주소를 redirect URI로 받는지도 그때 확인한다 (`ts.net`은 public suffix list에 있어서 받아야 한다).
 
 ## 다른 곳에 올릴 때 (참고)
 
