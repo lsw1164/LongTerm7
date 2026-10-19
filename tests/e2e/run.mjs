@@ -133,8 +133,12 @@ try {
     }
     await page.eval(`document.querySelector('textarea#writing').focus()`);
     await page.type(answers[i % answers.length]);
-    await page.key('Enter');
+    await page.key('Enter', 'Enter', i === 2 ? 229 : 13); // 셋째 카드는 조합 중에 누른 Enter (한글, 모바일 키보드)
     await page.waitFor(bodyHas('추천 답안'));
+    if (i === 2) {
+      const sent = await page.eval(`document.querySelector('textarea#writing').value`);
+      check('enter while composing submits without a newline', sent === answers[i], J(sent));
+    }
     if (i === 0) {
       await sleep(400);
       await page.shot(OUT + '07-study-answer.png');
@@ -155,9 +159,15 @@ try {
     }
     if (i === 0) {
       check('grade buttons appear after the answer', await page.eval(`document.querySelectorAll('.grades button.grade').length === 4`));
-      await page.key('2', 'Digit2', 50); // 어려움으로 채점하고 다음 문제
+      check('Good is checked when the answer opens', await page.eval(`document.querySelector('button.grade[data-grade="Good"]').getAttribute('aria-pressed') === 'true'`));
+      const at = await page.eval('location.search');
+      await page.key('2', 'Digit2', 50); // 어려움을 체크만 한다
+      await sleep(400);
+      check('first key 2 only checks Hard',
+        (await page.eval('location.search')) === at && await page.eval(`document.querySelector('button.grade[data-grade="Hard"]').getAttribute('aria-pressed') === 'true'`));
+      await page.key('2', 'Digit2', 50); // 한 번 더 누르면 어려움으로 채점하고 다음 문제
     } else {
-      await page.key('Enter'); // 보통으로 채점하고 다음 문제 / 마치기
+      await page.key('Enter'); // 체크된 보통으로 채점하고 다음 문제 / 마치기
     }
     await sleep(300);
   }
@@ -181,7 +191,7 @@ try {
     const page1 = JSON.parse((await api(`/api/cards/${c.cardId}/submissions`)).body);
     grades.push(page1.items[0]?.grade);
   }
-  check('key 2 grades Hard and Enter grades Good', J(grades) === J(['Hard', 'Good', 'Good', 'Good', 'Good']), J(grades));
+  check('key 2 twice grades Hard and Enter grades Good', J(grades) === J(['Hard', 'Good', 'Good', 'Good', 'Good']), J(grades));
   const [c0, c1, , c3] = after.cards.map((c) => c.cardId);
   await page.goto(`${BASE}/study/${get.id}`); // 다 마친 코스: 완료 화면 → 처음부터 다시
   await page.waitFor(`location.search.includes('done=1') && ${bodyHas('처음부터 다시')}`);
@@ -202,6 +212,18 @@ try {
   await page.eval('history.back()');
   await page.waitFor(`location.search.includes('card=${c1}')`);
   check('back returns from a jumped card', true);
+  // 앱 안에서 나갔다 돌아와도 숫자 키가 먹는다 (예전에는 떠난 영작 화면의 키 처리가 남아서 숫자 키를 가로챘다)
+  await realClick('.study-top a');
+  await page.waitFor(`location.pathname === '/' && ${bodyHas('기본동사 get')}`);
+  await realClick(`a[href="study/${get.id}"]`);
+  await page.waitFor(`location.search.includes('done=1') && ${bodyHas('처음부터 다시')}`);
+  await click('button', '처음부터 다시');
+  await page.waitFor(`location.search.includes('card=${c0}') && document.querySelector('.answer .model')`);
+  await sleep(300);
+  await page.key('1', 'Digit1', 49);
+  await sleep(400);
+  check('grade keys work after leaving the study page and coming back',
+    await page.eval(`document.querySelector('button.grade[data-grade="Again"]').getAttribute('aria-pressed') === 'true'`));
 
   // 5b. 코스 상세: 카드가 Day별로 묶여 있다 (SmallTalk: Day 1에 3장, Day 2·3에 2장)
   await page.goto(`${BASE}/courses/${talk.id}`);

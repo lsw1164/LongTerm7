@@ -61,6 +61,7 @@
     private DotNetObjectReference<SubmissionHistory>? _self;
     private (long CardId, int Token)? _loadedFor;
     private bool _rearm;
+    private bool _disposed;
     private int _generation;
 
     protected override async Task OnParametersSetAsync()
@@ -86,6 +87,7 @@
             {
                 // IntersectionObserver가 없으면 "더 보기" 버튼으로 넘긴다
             }
+            if (_disposed) await DisconnectAsync(); // 기다리는 사이 사라졌다 (답을 닫거나 다른 카드로 갔다)
         }
         else if (_rearm && _observer is not null)
         {
@@ -127,19 +129,24 @@
         StateHasChanged();
     }
 
+    private async Task DisconnectAsync()
+    {
+        if (_observer is not { } observer) return;
+        _observer = null;
+        try
+        {
+            await observer.InvokeVoidAsync("disconnect");
+            await observer.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_observer is not null)
-        {
-            try
-            {
-                await _observer.InvokeVoidAsync("disconnect");
-                await _observer.DisposeAsync();
-            }
-            catch (JSDisconnectedException)
-            {
-            }
-        }
+        _disposed = true;
+        await DisconnectAsync();
         _self?.Dispose();
     }
 }

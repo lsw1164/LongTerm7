@@ -13,20 +13,34 @@ export function observeSentinel(element, dotnetRef) {
   };
 }
 
+// 영작 화면의 키 처리는 하나만 둔다. 떼지 못한 이전 것이 남으면 그쪽이 먼저 preventDefault해서 숫자 키를 가로챈다.
+let activeStudyKeys = null;
+
 /**
- * 영작 입력창: Enter 제출 (Shift+Enter 줄바꿈, 한글 조합 중 Enter는 무시), 높이 자동 조절,
+ * 영작 입력창: Enter 제출 (Shift+Enter 줄바꿈), 높이 자동 조절,
  * 답이 열린 뒤 입력창 밖에서 누른 Enter / →는 다음 문제, 숫자 1–4는 채점.
  * 답이 열리면 입력창이 readonly라서 그 안에서 눌러도 입력 중으로 보지 않는다.
+ * 조합 중(한글, 모바일 키보드의 단어 입력)에 누른 Enter는 keydown에서 건너뛰므로,
+ * 그 Enter로 줄바꿈이 들어오려 할 때(beforeinput) 막고 제출한다.
  */
 export function attachStudyKeys(textarea, dotnetRef) {
+  activeStudyKeys?.dispose();
   const grow = () => {
     textarea.style.height = 'auto';
     textarea.style.height = `${textarea.scrollHeight}px`;
   };
+  const submit = () => dotnetRef.invokeMethodAsync('OnEnter', textarea.value);
+  let shiftEnter = false;
   const onTextareaKey = (e) => {
+    shiftEnter = e.key === 'Enter' && e.shiftKey;
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    dotnetRef.invokeMethodAsync('OnEnter', textarea.value);
+    submit();
+  };
+  const onBeforeInput = (e) => {
+    if (shiftEnter || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return;
+    e.preventDefault();
+    submit();
   };
   const onDocumentKey = (e) => {
     if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -44,18 +58,23 @@ export function attachStudyKeys(textarea, dotnetRef) {
     }
   };
   textarea.addEventListener('keydown', onTextareaKey);
+  textarea.addEventListener('beforeinput', onBeforeInput);
   textarea.addEventListener('input', grow);
   document.addEventListener('keydown', onDocumentKey);
   grow();
-  return {
+  const handle = {
     grow,
     focus() { textarea.focus(); },
     dispose() {
       textarea.removeEventListener('keydown', onTextareaKey);
+      textarea.removeEventListener('beforeinput', onBeforeInput);
       textarea.removeEventListener('input', grow);
       document.removeEventListener('keydown', onDocumentKey);
+      if (activeStudyKeys === handle) activeStudyKeys = null;
     },
   };
+  activeStudyKeys = handle;
+  return handle;
 }
 
 /** 같은 origin의 CSV를 받아 파일로 저장한다. 실패하면 서버 메시지를 돌려준다. */

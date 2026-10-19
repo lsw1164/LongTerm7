@@ -7,7 +7,7 @@ public static class CardGrades
 {
     public static readonly IReadOnlyList<CardGrade> All = [CardGrade.Again, CardGrade.Hard, CardGrade.Good, CardGrade.Easy];
 
-    /// <summary>Enter나 →로 넘어갈 때 아직 채점하지 않았으면 매기는 값.</summary>
+    /// <summary>답이 열릴 때 체크되어 있는 채점. 바꾸지 않고 Enter나 →로 넘어가면 이 값으로 매긴다.</summary>
     public const CardGrade Default = CardGrade.Good;
 
     public static string Label(CardGrade grade) => grade switch

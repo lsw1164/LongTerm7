@@ -128,14 +128,7 @@
         else
         {
             <div class="submit-row">
-                @if (_result.Submission.Grade is null)
-                {
-                    <span class="keys"><kbd>1</kbd>–<kbd>4</kbd> 채점, <kbd>Enter</kbd> 보통으로 @NextLabel</span>
-                }
-                else
-                {
-                    <span class="keys"><kbd>Enter</kbd> 또는 <kbd>→</kbd> @NextLabel</span>
-                }
+                <span class="keys"><kbd>1</kbd>–<kbd>4</kbd> 채점 고르기, 같은 키 한 번 더 또는 <kbd>Enter</kbd> @NextLabel</span>
                 <button type="button" class="btn btn-quiet rewrite" @onclick="Rewrite">다시 쓰기</button>
             </div>
 
@@ -152,13 +145,13 @@
             </div>
 
             <div class="grades" role="group" aria-label="채점">
-                <span class="label">얼마나 잘 떠올렸나요? 고르면 @(HasNext ? "다음 문제로 넘어갑니다" : "마칩니다").</span>
+                <span class="label">얼마나 잘 떠올렸나요? 같은 버튼을 한 번 더 누르면 @(HasNext ? "다음 문제로 넘어갑니다" : "마칩니다").</span>
                 <div class="grade-row">
                     @foreach (var grade in CardGrades.All)
                     {
                         <button type="button" class="grade @CardGrades.CssClass(grade)" data-grade="@grade"
-                                aria-pressed="@(_result.Submission.Grade == grade ? "true" : "false")" disabled="@_grading"
-                                @onclick="() => GradeAsync(grade)" @onmousedown:preventDefault>
+                                aria-pressed="@(_pick == grade ? "true" : "false")" disabled="@_grading"
+                                @onclick="() => PressGradeAsync(grade)" @onmousedown:preventDefault>
                             @CardGrades.Label(grade) <kbd>@CardGrades.Key(grade)</kbd>
                         </button>
                     }
@@ -194,6 +187,8 @@
     private bool _loadingAnswer;
     private bool _grading;
     private SubmitResultDto? _result;
+    private CardGrade _pick = CardGrades.Default;  // 체크된 채점. 넘어갈 때 이 값으로 매긴다
+    private CardGrade? _lastPress;                 // 같은 채점을 연달아 두 번 누르면 넘어간다
     private int _historyToken;
     private int _generation;
     private (long, string?, string?, string?)? _shown;
@@ -204,6 +199,8 @@
     private ElementReference _textarea;
     private IJSObjectReference? _keys;
     private DotNetObjectReference<Study>? _self;
+    private bool _attaching;
+    private bool _disposed;
     private bool _focusPending;
 
     private StudyCardDto? Current => _index >= 0 && _index < _queue.Count ? _queue[_index] : null;
@@ -323,29 +320,60 @@
     {
         _result = answered;
         _draft = answered.Submission.Text;
+        _pick = answered.Submission.Grade ?? CardGrades.Default;
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (InQuestion && _keys is null)
+        if (InQuestion && _keys is null && !_attaching)
         {
-            _self ??= DotNetObjectReference.Create(this);
-            _keys = await Browser.AttachStudyKeysAsync(_textarea, _self);
-            _focusPending = true;
+            await AttachKeysAsync();
         }
         else if (!InQuestion && _keys is not null)
         {
             await DetachKeysAsync();
         }
-        if (_keys is not null && _focusPending)
+        if (_keys is { } keys && _focusPending)
         {
             _focusPending = false;
-            await _keys.InvokeVoidAsync("grow");
-            await _keys.InvokeVoidAsync("focus");
+            try
+            {
+                await keys.InvokeVoidAsync("grow");
+                await keys.InvokeVoidAsync("focus");
+            }
+            catch (ObjectDisposedException)
+            {
+                // 그 사이 화면을 떠나서 뗐다
+            }
         }
     }
 
-    /// <summary>입력창에서 Enter (한글 조합 중이 아닐 때). 답이 열려 있으면 다음 문제로 간다.</summary>
+    /// <summary>
+    /// 키를 입력창에 붙인다. 기다리는 사이에 다시 그려져도 한 번만 붙이고, 그 사이 화면을 떠났거나 입력창이 바뀌었으면 바로 뗀다.
+    /// 떼지 못한 키 처리가 남으면 다음에 들어온 영작 화면의 숫자 키를 가로챈다.
+    /// </summary>
+    private async Task AttachKeysAsync()
+    {
+        _attaching = true;
+        var textarea = _textarea;
+        _self ??= DotNetObjectReference.Create(this);
+        try
+        {
+            _keys = await Browser.AttachStudyKeysAsync(textarea, _self);
+        }
+        finally
+        {
+            _attaching = false;
+        }
+        _focusPending = true;
+        if (_disposed || !InQuestion || textarea.Id != _textarea.Id)
+        {
+            await DetachKeysAsync();
+            if (!_disposed && InQuestion) StateHasChanged(); // 새 입력창에 다시 붙인다
+        }
+    }
+
+    /// <summary>입력창에서 Enter (조합 중이면 줄바꿈이 들어오기 직전). 답이 열려 있으면 다음 문제로 간다.</summary>
     [JSInvokable]
     public async Task OnEnter(string value)
     {
@@ -376,8 +404,21 @@
     public async Task OnGradeKey(int key)
     {
         if (_result is null || !Enum.IsDefined((CardGrade)key)) return;
-        await GradeAsync((CardGrade)key);
+        await PressGradeAsync((CardGrade)key);
         StateHasChanged();
+    }
+
+    /// <summary>채점 버튼이나 숫자 키. 처음 누르면 체크만 하고, 같은 채점을 연달아 한 번 더 누르면 그 채점으로 넘어간다.</summary>
+    private async Task PressGradeAsync(CardGrade grade)
+    {
+        if (_result is null || _grading) return;
+        if (_lastPress == grade)
+        {
+            await GradeAsync(grade);
+            return;
+        }
+        _pick = grade;
+        _lastPress = grade;
     }
 
     private async Task SubmitAsync()
@@ -410,11 +451,10 @@
     }
 
     /// <summary>
-    /// Enter, →, "다음 문제" 버튼. 아직 채점하지 않았으면 보통으로 매기고 넘어간다.
-    /// 이미 채점한 카드(돌아와서 다시 본 카드)는 채점을 덮어쓰지 않고 넘어가기만 한다.
+    /// Enter, →, "다음 문제" 버튼. 체크된 채점(처음에는 보통, 돌아온 카드는 매겼던 채점)으로 매기고 넘어간다.
+    /// 매겼던 채점과 같으면 저장하지 않고 넘어가기만 한다.
     /// </summary>
-    private Task NextOrGradeAsync() =>
-        _result?.Submission.Grade is null ? GradeAsync(CardGrades.Default) : NextAsync();
+    private Task NextOrGradeAsync() => GradeAsync(_pick);
 
     /// <summary>마지막 제출에 채점을 매기고(같은 값이면 저장하지 않는다) 다음 카드로 간다.</summary>
     private async Task GradeAsync(CardGrade grade)
@@ -487,6 +527,8 @@
     {
         _draft = "";
         _result = null;
+        _pick = CardGrades.Default;
+        _lastPress = null;
         _inputError = null;
         _loadingAnswer = false;
         _focusPending = true;
@@ -494,20 +536,21 @@
 
     private async Task DetachKeysAsync()
     {
-        if (_keys is null) return;
+        if (_keys is not { } keys) return;
+        _keys = null; // 기다리는 사이 다음 렌더가 같은 것을 다시 떼거나 쓰지 않게 먼저 비운다
         try
         {
-            await _keys.InvokeVoidAsync("dispose");
-            await _keys.DisposeAsync();
+            await keys.InvokeVoidAsync("dispose");
+            await keys.DisposeAsync();
         }
         catch (JSDisconnectedException)
         {
         }
-        _keys = null;
     }
 
     public async ValueTask DisposeAsync()
     {
+        _disposed = true;
         await DetachKeysAsync();
         _self?.Dispose();
     }
