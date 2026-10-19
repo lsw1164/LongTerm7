@@ -1,0 +1,402 @@
+@page "/courses/{Id:long}"
+@inject ApiClient Api
+@inject CsvExporter Exporter
+@inject BrowserInterop Browser
+@inject NavigationManager Nav
+
+<PageTitle>@(_course?.Name ?? "코스") - LongTerm7</PageTitle>
+
+<p class="small" style="margin-bottom:12px"><a href="courses">코스 목록</a></p>
+
+<ErrorBanner Message="@_error" OnDismiss="() => _error = null" />
+<ErrorBanner Ok Message="@_notice" OnDismiss="() => _notice = null" />
+
+@if (_course is null)
+{
+    @if (_error is null)
+    {
+        <LoadingState />
+    }
+}
+else
+{
+    <div class="page-head">
+        <div>
+            <h1>@_course.Name</h1>
+            <p class="sub num">
+                카드 @(_course.CardCount)장, Day @_course.DayCount / @_course.DayCapacity
+                @if (CardSides.Reversed(_course.Direction))
+                {
+                    <span class="dir-tag">@CardSides.Label(_course.Direction)</span>
+                }
+            </p>
+        </div>
+        @if (_course.IsActive && _course.Day is { } current)
+        {
+            <div class="day">
+                <small>오늘@(_course.Round >= 2 ? $", {_course.Round}회차" : null)</small>
+                @Format.Day(current)
+            </div>
+        }
+    </div>
+
+    <section class="card">
+        <h2 class="small" style="margin-bottom:12px">진행</h2>
+        @if (_course.IsActive)
+        {
+            <form class="actions" @onsubmit="SetProgressAsync" @onsubmit:preventDefault>
+                <label class="field" style="max-width:160px">
+                    <span>오늘 진도</span>
+                    <input class="input num" type="number" min="1" @bind="_progress" />
+                </label>
+                <button type="submit" class="btn" style="align-self:end" disabled="@_busy">진도 바꾸기</button>
+                <button type="button" class="btn btn-quiet" style="align-self:end" disabled="@_busy" @onclick="DeactivateAsync">진행 멈추기</button>
+                <a class="btn btn-primary" style="align-self:end" href="study/@Id">영작 시작</a>
+            </form>
+            <p class="hint" style="margin-top:10px">
+                진도는 공부한 날에만 1씩 오릅니다. 카드가 있는 마지막 Day(@_course.DayCount)를 지나면 다음 회차로 Day 1부터 다시 돕니다.
+                @if (_course.DayCount > 0)
+                {
+                    @($"예: 진도 {_course.DayCount + 1} = 2회차 {Format.Day(1)}.")
+                }
+            </p>
+        }
+        else
+        {
+            <form class="actions" @onsubmit="ActivateAsync" @onsubmit:preventDefault>
+                <label class="field" style="max-width:160px">
+                    <span>시작 Day</span>
+                    <input class="input num" type="number" min="1" @bind="_progress" />
+                </label>
+                <button type="submit" class="btn btn-primary" style="align-self:end" disabled="@(_busy || _course.CardCount == 0)">진행 시작</button>
+            </form>
+            @if (_course.CardCount == 0)
+            {
+                <p class="hint" style="margin-top:10px">카드를 먼저 넣으면 진행을 시작할 수 있습니다.</p>
+            }
+        }
+    </section>
+
+    <section class="card">
+        <div class="toolbar">
+            <h2 class="small">카드 @(_cards?.Count ?? 0)장</h2>
+            @if (_editingId != NewCardId)
+            {
+                <button type="button" class="btn btn-primary" @onclick="() => StartNew(null)">카드 추가</button>
+            }
+        </div>
+
+        @if (_editingId == NewCardId && _newAtDay is null)
+        {
+            <div style="margin-bottom:16px">@EditForm</div>
+        }
+
+        @if (_cards is null)
+        {
+            <LoadingState />
+        }
+        else if (_cards.Count == 0)
+        {
+            <p class="muted small">아직 카드가 없습니다. 하나씩 추가하거나 아래에서 CSV로 가져오세요.</p>
+        }
+        else
+        {
+            var byDay = _cards.ToLookup(c => c.Day);
+            var lastDay = Math.Max(_course.DayCount, _cards.Max(c => c.Day));
+            <table class="items">
+                <thead>
+                    <tr><th>#</th><th>카드</th><th>제출</th><th><span class="sr-only">작업</span></th></tr>
+                </thead>
+                <tbody>
+                    @for (var day = 1; day <= lastDay; day++)
+                    {
+                        var d = day;
+                        var dayCards = byDay[d].OrderBy(c => c.Position).ToList();
+                        <tr class="day-row">
+                            <th colspan="4" scope="colgroup">
+                                <div class="day-head">
+                                    <span><b>@Format.Day(d)</b><span class="count">@(dayCards.Count == 0 ? "비어 있음" : $"카드 {dayCards.Count}장")</span></span>
+                                    @if (dayCards.Count < CourseDefaults.MaxCardsPerDay)
+                                    {
+                                        <button type="button" class="btn btn-quiet" aria-label="@($"{Format.Day(d)}에 카드 추가")" @onclick="() => StartNew(d)">추가</button>
+                                    }
+                                </div>
+                            </th>
+                        </tr>
+                        @foreach (var card in dayCards)
+                        {
+                            @if (_editingId == card.Id)
+                            {
+                                <tr><td colspan="4">@EditForm</td></tr>
+                            }
+                            else
+                            {
+                                <tr>
+                                    <td class="pos">@card.Position</td>
+                                    <td>
+                                        <div class="ko" lang="ko">@card.Korean</div>
+                                        <div class="en" lang="en">@card.English</div>
+                                        @if (!string.IsNullOrWhiteSpace(card.Note))
+                                        {
+                                            <div class="note">@card.Note</div>
+                                        }
+                                    </td>
+                                    <td class="count"><a href="cards/@card.Id">@(card.SubmissionCount)회</a></td>
+                                    <td class="ops">
+                                        <button type="button" class="btn btn-quiet" @onclick="() => StartEdit(card)">수정</button>
+                                        <button type="button" class="btn btn-quiet btn-danger" @onclick="() => DeleteCardAsync(card)">삭제</button>
+                                    </td>
+                                </tr>
+                            }
+                        }
+                        @if (_editingId == NewCardId && _newAtDay == d)
+                        {
+                            <tr><td colspan="4">@EditForm</td></tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+
+    <section class="card">
+        <h2 class="small" style="margin-bottom:12px">CSV</h2>
+        <div class="actions" style="margin-bottom:16px">
+            <button type="button" class="btn" @onclick="ExportAsync">이 코스 내보내기</button>
+        </div>
+        <CsvImport CourseId="Id" OnImported="OnImportedAsync" />
+    </section>
+
+    <section class="card">
+        <details class="disclose">
+            <summary>코스 설정</summary>
+            <form @onsubmit="SaveSettingsAsync" @onsubmit:preventDefault>
+                <div class="form-grid">
+                    <label class="field wide">
+                        <span>이름</span>
+                        <input class="input" @bind="_form.Name" maxlength="100" required />
+                    </label>
+                    <label class="field">
+                        <span>Day 수</span>
+                        <input class="input num" type="number" min="1" max="@CourseDefaults.MaxDayCapacity" @bind="_form.DayCapacity" />
+                    </label>
+                    <div class="field">
+                        <span>출제 방향</span>
+                        <DirectionPicker @bind-Value="_form.Direction" />
+                    </div>
+                </div>
+                <p class="hint" style="margin-top:10px">
+                    Day 수는 이 코스에 둘 수 있는 Day의 개수입니다 (기본 @CourseDefaults.DayCapacity). Day마다 카드를 @(CourseDefaults.MaxCardsPerDay)장까지 담습니다.
+                    카드가 있는 마지막 Day(@_course.DayCount)보다 줄일 수는 없습니다.
+                    출제 방향은 영작 화면에 문제로 보여 줄 쪽입니다. 한→영은 한국어를 보고 영어로, 영→한은 영어를 보고 한국어로 씁니다.
+                </p>
+                <div class="actions" style="margin-top:14px">
+                    <button type="submit" class="btn btn-primary" disabled="@_busy">설정 저장</button>
+                    <button type="button" class="btn btn-danger" disabled="@_busy" @onclick="DeleteCourseAsync">코스 삭제</button>
+                </div>
+            </form>
+        </details>
+    </section>
+}
+
+@code {
+    private const long NewCardId = -1;
+
+    [Parameter] public long Id { get; set; }
+
+    private CourseDto? _course;
+    private List<CardDto>? _cards;
+    private CourseForm _form = new();
+    private int _progress = 1;
+    private long? _editingId;
+    private int? _newAtDay; // 새 카드 폼을 연 Day 묶음. null이면 목록 위에 연다
+    private CardForm _card = new();
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+
+    private sealed class CourseForm
+    {
+        public string Name { get; set; } = "";
+        public int DayCapacity { get; set; } = CourseDefaults.DayCapacity;
+        public CardDirection Direction { get; set; } = CardDirection.KoreanToEnglish;
+    }
+
+    private sealed class CardForm
+    {
+        public string Korean { get; set; } = "";
+        public string English { get; set; } = "";
+        public string? Note { get; set; }
+        public int Day { get; set; } = 1;
+        public int? Position { get; set; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _course = null;
+        _cards = null;
+        _error = null;
+        try
+        {
+            SetCourse(await Api.GetCourseAsync(Id));
+            _cards = await Api.GetCardsAsync(Id);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private void SetCourse(CourseDto c)
+    {
+        _course = c;
+        _form = new CourseForm { Name = c.Name, DayCapacity = c.DayCapacity, Direction = c.Direction };
+        _progress = c.Progress ?? 1;
+    }
+
+    private RenderFragment EditForm => __builder =>
+    {
+        <form class="item-edit" @onsubmit="SaveCardAsync" @onsubmit:preventDefault>
+            <div class="pair">
+                <label class="field">
+                    <span>한국어</span>
+                    <textarea class="input" lang="ko" rows="2" @bind="_card.Korean" required></textarea>
+                </label>
+                <label class="field">
+                    <span>영어</span>
+                    <textarea class="input" lang="en" rows="2" @bind="_card.English" required></textarea>
+                </label>
+            </div>
+            <div class="meta-row">
+                <div class="field">
+                    <label for="item-day">Day</label>
+                    <div class="day-input">
+                        <input id="item-day" class="input num" type="number" min="1" max="@_course?.DayCapacity" required @bind="_card.Day" />
+                        <button type="button" class="btn btn-quiet" title="@Format.Day(NewDay)" @onclick="() => _card.Day = NewDay">새 Day</button>
+                    </div>
+                </div>
+                <label class="field">
+                    <span>Day 안 순서 (비우면 @(_editingId == NewCardId ? "맨 뒤" : "그대로"))</span>
+                    <input class="input num" type="number" min="1" @bind="_card.Position" />
+                </label>
+                <label class="field note-field">
+                    <span>메모 (선택)</span>
+                    <input class="input" @bind="_card.Note" />
+                </label>
+            </div>
+            <div class="actions">
+                <button type="submit" class="btn btn-primary" disabled="@_busy">@(_editingId == NewCardId ? "카드 추가" : "저장")</button>
+                <button type="button" class="btn btn-quiet" @onclick="() => _editingId = null">취소</button>
+            </div>
+        </form>
+    };
+
+    /// <summary>카드가 있는 마지막 Day 다음 Day.</summary>
+    private int NewDay => (_course?.DayCount ?? 0) + 1;
+
+    /// <summary>day가 없으면(목록 위 버튼) 마지막 Day에 넣는다. 비어 있는 코스면 Day 1.</summary>
+    private void StartNew(int? day)
+    {
+        _card = new CardForm { Day = day ?? Math.Max(1, _course?.DayCount ?? 0) };
+        _newAtDay = day;
+        _editingId = NewCardId;
+    }
+
+    private void StartEdit(CardDto card)
+    {
+        _card = new CardForm { Korean = card.Korean, English = card.English, Note = card.Note, Day = card.Day };
+        _newAtDay = null;
+        _editingId = card.Id;
+    }
+
+    private Task SaveCardAsync() => RunAsync(async () =>
+    {
+        var request = new UpsertCardRequest(_card.Korean.Trim(), _card.English.Trim(),
+            string.IsNullOrWhiteSpace(_card.Note) ? null : _card.Note.Trim(), _card.Day, _card.Position);
+        if (_editingId == NewCardId)
+        {
+            await Api.CreateCardAsync(Id, request);
+            _card = new CardForm { Day = _card.Day }; // 같은 Day에 이어서 넣을 수 있게 Day만 남기고 비워 둔다
+        }
+        else if (_editingId is { } id)
+        {
+            await Api.UpdateCardAsync(id, request);
+            _editingId = null;
+        }
+        await ReloadAsync();
+    });
+
+    private async Task DeleteCardAsync(CardDto card)
+    {
+        var name = $"{Format.Day(card.Day)}의 {card.Position}번 카드";
+        var message = card.SubmissionCount > 0
+            ? $"{name}를 삭제할까요? 제출 기록 {card.SubmissionCount}개도 함께 삭제됩니다."
+            : $"{name}를 삭제할까요?";
+        if (!await Browser.ConfirmAsync(message)) return;
+        await RunAsync(async () =>
+        {
+            await Api.DeleteCardAsync(card.Id);
+            await ReloadAsync();
+        });
+    }
+
+    private Task ActivateAsync() => RunAsync(async () => SetCourse(await Api.ActivateCourseAsync(Id, Math.Max(1, _progress))));
+
+    private Task DeactivateAsync() => RunAsync(async () => SetCourse(await Api.DeactivateCourseAsync(Id)));
+
+    private Task SetProgressAsync() => RunAsync(async () =>
+    {
+        var progress = Math.Max(1, _progress);
+        SetCourse(await Api.SetProgressAsync(Id, progress));
+        _notice = $"오늘 진도를 {progress}(으)로 바꿨습니다.";
+    });
+
+    private Task SaveSettingsAsync() => RunAsync(async () =>
+    {
+        SetCourse(await Api.UpdateCourseAsync(Id, new UpsertCourseRequest(_form.Name.Trim(), _form.DayCapacity, _form.Direction, _course?.SortOrder)));
+        _cards = await Api.GetCardsAsync(Id);
+        _notice = "설정을 저장했습니다.";
+    });
+
+    private async Task DeleteCourseAsync()
+    {
+        if (_course is null || !await Browser.ConfirmAsync($"'{_course.Name}' 코스와 카드 {_course.CardCount}장, 제출 기록을 모두 삭제할까요?")) return;
+        await RunAsync(async () =>
+        {
+            await Api.DeleteCourseAsync(Id);
+            Nav.NavigateTo("courses");
+        });
+    }
+
+    private async Task ExportAsync()
+    {
+        _error = await Exporter.DownloadAsync(ApiClient.CourseExportUrl(Id), $"course-{Id}.csv");
+    }
+
+    private Task OnImportedAsync(ImportResultDto _) => RunAsync(ReloadAsync);
+
+    private async Task ReloadAsync()
+    {
+        SetCourse(await Api.GetCourseAsync(Id));
+        _cards = await Api.GetCardsAsync(Id);
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

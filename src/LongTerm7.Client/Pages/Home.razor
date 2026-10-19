@@ -1,0 +1,138 @@
+@page "/"
+@inject ApiClient Api
+
+<PageTitle>오늘 복습 - LongTerm7</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>오늘 복습</h1>
+        @if (_today is not null)
+        {
+            <p class="sub num">학습일 @_today.Today</p>
+        }
+    </div>
+    @if (Next is { } next)
+    {
+        <a class="btn btn-primary btn-lg" href="study/@next.CourseId">다음 ▶</a>
+    }
+    else if (_today is { Courses.Count: > 0 } && TotalAll > 0)
+    {
+        <span class="muted small">오늘 복습을 모두 마쳤습니다.</span>
+    }
+</div>
+
+<ErrorBanner Message="@_error" />
+
+@if (_today is null)
+{
+    @if (_error is null)
+    {
+        <LoadingState />
+    }
+}
+else if (_today.Courses.Count == 0)
+{
+    <div class="card empty">
+        <h2>진행 중인 코스가 없습니다</h2>
+        <p class="muted">코스를 만들고 카드를 넣은 뒤 진행을 시작하면, 오늘 복습할 카드가 여기에 나옵니다.</p>
+        <div class="actions"><a class="btn btn-primary" href="courses">코스 관리</a></div>
+    </div>
+}
+else
+{
+    @if (TotalAll > 0)
+    {
+        <section class="card today-total" aria-label="오늘 전체 진행">
+            <div class="progress">
+                <span class="num">오늘 전체 <b>@DoneAll / @TotalAll</b>장 <span class="muted">(코스 @(_today.Courses.Count)개)</span></span>
+                <div class="bar" role="progressbar" aria-label="오늘 전체 진행" aria-valuemin="0" aria-valuemax="@TotalAll" aria-valuenow="@DoneAll">
+                    <span style="width:@Percent(DoneAll, TotalAll)%"></span>
+                </div>
+            </div>
+        </section>
+    }
+    @foreach (var s in _today.Courses)
+    {
+        <article class="card today-card">
+            <div class="today-head">
+                <div>
+                    <h2><a href="courses/@s.CourseId">@s.Name</a></h2>
+                    <p class="muted small num">
+                        전체 Day @(s.DayCount)개
+                        @if (CardSides.Reversed(s.Direction))
+                        {
+                            <span class="dir-tag">@CardSides.Label(s.Direction)</span>
+                        }
+                    </p>
+                </div>
+                <div class="day">
+                    <small>오늘@(s.Round >= 2 ? $", {s.Round}회차" : null)</small>
+                    @Format.Day(s.Day)
+                </div>
+            </div>
+
+            @if (s.Slots.Count == 0)
+            {
+                <p class="muted small" style="margin-top:12px">이 코스에는 아직 카드가 없습니다. <a href="courses/@s.CourseId">카드 추가하기</a></p>
+            }
+            else
+            {
+                <SlotChips Slots="s.Slots" />
+                @if (s.ReinforceTotal > 0 || s.ReinforceBacklog > 0)
+                {
+                    <p class="reinforce-line small">
+                        <span class="chip-inline @(s.ReinforceTotal > 0 && s.ReinforceDone >= s.ReinforceTotal ? "done" : null)">
+                            보강 <b class="num">@s.ReinforceDone / @s.ReinforceTotal</b>장
+                        </span>
+                        @if (s.ReinforceBacklog > 0)
+                        {
+                            <span class="muted num">+@(s.ReinforceBacklog)장은 내일로</span>
+                        }
+                    </p>
+                }
+                var done = DoneOf(s);
+                var total = TotalOf(s);
+                <div class="today-foot">
+                    <div class="progress">
+                        <span class="num">카드 @done / @total</span>
+                        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="@total" aria-valuenow="@done">
+                            <span style="width:@Percent(done, total)%"></span>
+                        </div>
+                    </div>
+                    <a class="btn @(done < total ? "btn-primary" : null)" href="study/@s.CourseId">
+                        @(done == 0 ? "시작" : done < total ? "이어서" : "다시 보기")
+                    </a>
+                </div>
+            }
+        </article>
+    }
+}
+
+@code {
+    private TodayDto? _today;
+    private string? _error;
+
+    // 7차 세트와 보강을 함께 센다
+    private static int DoneOf(TodayCourseDto c) => c.Done + c.ReinforceDone;
+    private static int TotalOf(TodayCourseDto c) => c.Total + c.ReinforceTotal;
+
+    private int DoneAll => _today?.Courses.Sum(DoneOf) ?? 0;
+    private int TotalAll => _today?.Courses.Sum(TotalOf) ?? 0;
+
+    private TodayCourseDto? Next => _today?.Courses.FirstOrDefault(c => DoneOf(c) < TotalOf(c));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            _today = await Api.GetTodayAsync();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private static string Percent(int done, int total) =>
+        total == 0 ? "0" : (done * 100.0 / total).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+}

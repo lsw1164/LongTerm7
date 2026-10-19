@@ -1,0 +1,19 @@
+@if (!string.IsNullOrEmpty(Message))
+{
+    <div class="alert @(Ok ? "alert-ok" : null)" role="@(Ok ? "status" : "alert")">
+        <span>@Message</span>
+        @if (OnDismiss.HasDelegate)
+        {
+            <button type="button" aria-label="닫기" @onclick="OnDismiss">✕</button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string? Message { get; set; }
+
+    /// <summary>true면 성공 안내로 보여준다.</summary>
+    [Parameter] public bool Ok { get; set; }
+
+    [Parameter] public EventCallback OnDismiss { get; set; }
+}

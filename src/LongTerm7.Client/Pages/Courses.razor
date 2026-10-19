@@ -1,0 +1,199 @@
+@page "/courses"
+@inject ApiClient Api
+@inject CsvExporter Exporter
+
+<PageTitle>코스 - LongTerm7</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>코스</h1>
+        <p class="sub">진행을 시작한 코스마다 오늘 복습할 카드가 나옵니다.</p>
+    </div>
+</div>
+
+<form class="card" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+    <h2 class="small" style="margin-bottom:12px">새 코스</h2>
+    <div class="form-grid">
+        <label class="field wide">
+            <span>이름</span>
+            <input class="input" @bind="_name" placeholder="예: 기본동사100 SmallTalk" maxlength="100" required />
+        </label>
+        <label class="field">
+            <span>Day 수</span>
+            <input class="input num" type="number" min="1" max="@CourseDefaults.MaxDayCapacity" @bind="_dayCapacity" />
+        </label>
+        <div class="field">
+            <span>출제 방향</span>
+            <DirectionPicker @bind-Value="_direction" />
+        </div>
+    </div>
+    <div class="actions" style="margin-top:14px">
+        <button type="submit" class="btn btn-primary" disabled="@_busy">코스 만들기</button>
+    </div>
+</form>
+
+<ErrorBanner Message="@_error" OnDismiss="() => _error = null" />
+
+<section class="card">
+    <div class="toolbar">
+        <h2 class="small">내 코스 @(_courses?.Count ?? 0)개</h2>
+        @if (_courses is { Count: > 0 })
+        {
+            <div class="actions">
+                <button type="button" class="btn" disabled="@(_selected.Count == 0)" @onclick="ExportSelectedAsync">선택한 @(_selected.Count)개 내보내기</button>
+                <button type="button" class="btn" @onclick="() => ExportAsync(null)">전체 내보내기</button>
+            </div>
+        }
+    </div>
+
+    @if (_courses is null)
+    {
+        @if (_error is null)
+        {
+            <LoadingState />
+        }
+    }
+    else if (_courses.Count == 0)
+    {
+        <p class="muted small">아직 코스가 없습니다. 위에서 만들거나 아래에서 CSV로 가져오세요.</p>
+    }
+    else
+    {
+        <ul class="rows">
+            @foreach (var s in _courses)
+            {
+                <li class="row">
+                    <input type="checkbox" class="check" aria-label="@s.Name 선택"
+                           checked="@_selected.Contains(s.Id)" @onchange="e => Toggle(s.Id, e)" />
+                    <div>
+                        <a class="name" href="courses/@s.Id">@s.Name</a>
+                        <div class="meta">
+                            <span class="num">카드 @(s.CardCount)장</span>
+                            <span class="num">Day @s.DayCount / @s.DayCapacity</span>
+                            @if (CardSides.Reversed(s.Direction))
+                            {
+                                <span class="dir-tag">@CardSides.Label(s.Direction)</span>
+                            }
+                            @if (s.IsActive && s.Day is { } day)
+                            {
+                                <span class="on num">진행 중, 오늘 @Format.Day(day)@(s.Round >= 2 ? $" ({s.Round}회차)" : null)</span>
+                            }
+                        </div>
+                        @if (_activatingId == s.Id)
+                        {
+                            <form class="actions" style="margin-top:10px" @onsubmit="() => ActivateAsync(s)" @onsubmit:preventDefault>
+                                <label class="field" style="max-width:140px">
+                                    <span>시작 Day</span>
+                                    <input class="input num" type="number" min="1" @bind="_startDay" />
+                                </label>
+                                <button type="submit" class="btn btn-primary" style="align-self:end" disabled="@_busy">진행 시작</button>
+                                <button type="button" class="btn btn-quiet" style="align-self:end" @onclick="() => _activatingId = null">취소</button>
+                            </form>
+                        }
+                    </div>
+                    <div class="actions">
+                        @if (s.IsActive)
+                        {
+                            <button type="button" class="btn" disabled="@_busy" @onclick="() => DeactivateAsync(s)">진행 멈추기</button>
+                        }
+                        else if (_activatingId != s.Id)
+                        {
+                            <button type="button" class="btn" disabled="@(_busy || s.CardCount == 0)"
+                                    title="@(s.CardCount == 0 ? "카드를 먼저 넣으세요" : null)"
+                                    @onclick="() => { _activatingId = s.Id; _startDay = 1; }">진행 시작</button>
+                        }
+                    </div>
+                </li>
+            }
+        </ul>
+    }
+</section>
+
+<section class="card">
+    <h2 class="small" style="margin-bottom:12px">여러 코스를 CSV로 가져오기</h2>
+    <CsvImport OnImported="_ => LoadAsync()" />
+</section>
+
+@code {
+    private List<CourseDto>? _courses;
+    private readonly HashSet<long> _selected = [];
+    private string _name = "";
+    private int _dayCapacity = CourseDefaults.DayCapacity;
+    private CardDirection _direction = CardDirection.KoreanToEnglish;
+    private long? _activatingId;
+    private int _startDay = 1;
+    private bool _busy;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _courses = await Api.GetCoursesAsync();
+            _selected.IntersectWith(_courses.Select(s => s.Id));
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_name)) return;
+        await RunAsync(async () =>
+        {
+            await Api.CreateCourseAsync(new UpsertCourseRequest(_name.Trim(), _dayCapacity, _direction));
+            _name = "";
+            await LoadAsync();
+        });
+    }
+
+    private Task ActivateAsync(CourseDto s) => RunAsync(async () =>
+    {
+        Replace(await Api.ActivateCourseAsync(s.Id, Math.Max(1, _startDay)));
+        _activatingId = null;
+    });
+
+    private Task DeactivateAsync(CourseDto s) => RunAsync(async () => Replace(await Api.DeactivateCourseAsync(s.Id)));
+
+    private void Replace(CourseDto updated)
+    {
+        if (_courses is null) return;
+        var i = _courses.FindIndex(x => x.Id == updated.Id);
+        if (i >= 0) _courses[i] = updated;
+    }
+
+    private void Toggle(long id, ChangeEventArgs e)
+    {
+        if (e.Value is true) _selected.Add(id);
+        else _selected.Remove(id);
+    }
+
+    private Task ExportSelectedAsync() => ExportAsync(_selected.ToList());
+
+    private async Task ExportAsync(IReadOnlyList<long>? ids)
+    {
+        _error = await Exporter.DownloadAsync(ApiClient.ExportUrl(ids), "longterm7-export.csv");
+    }
+
+    private async Task RunAsync(Func<Task> action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

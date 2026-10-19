@@ -1,0 +1,101 @@
+@* CSV 가져오기. CourseId가 있으면 그 코스 하나, 없으면 course 열로 여러 코스를 한 번에. *@
+@inject ApiClient Api
+
+<div class="stack">
+    <p class="hint">
+        첫 줄은 열 이름입니다:
+        <code>@(CourseId is null ? "course,day,korean,english,note" : "day,korean,english,note")</code>.
+        korean과 english는 꼭 채웁니다. day는 카드가 들어갈 Day 번호이고, 같은 Day 안에서는 파일 순서를 따릅니다.
+        day가 비어 있는 줄은 한 줄이 Day 하나가 되어 마지막 Day 뒤에 붙습니다.
+    </p>
+    <div class="actions">
+        <div class="segmented" role="radiogroup" aria-label="가져오는 방식">
+            <label><input type="radio" name="@_group" checked="@(_mode == ImportMode.Append)" @onchange="() => _mode = ImportMode.Append" /> 뒤에 추가</label>
+            <label><input type="radio" name="@_group" checked="@(_mode == ImportMode.Replace)" @onchange="() => _mode = ImportMode.Replace" /> 내용 바꾸기</label>
+        </div>
+        <label class="btn file-pick">
+            @(_busy ? "가져오는 중" : "CSV 파일 선택")
+            <InputFile OnChange="ImportAsync" accept=".csv,text/csv" disabled="@_busy" />
+        </label>
+    </div>
+    @if (_mode == ImportMode.Replace)
+    {
+        <p class="hint">
+            Day마다 파일의 n번째 줄이 그 Day의 기존 n번째 카드를 고칩니다. 그래서 제출 기록이 남습니다.
+            파일에 없는 기존 카드는 지워지고, 그 카드의 제출 기록도 함께 지워집니다.
+        </p>
+    }
+    <ErrorBanner Message="@_error" />
+    @if (_result is not null)
+    {
+        <div class="import-result">
+            <ErrorBanner Ok="@(_result.Errors.Count == 0)" Message="@Summary(_result)" />
+            @if (_result.Errors.Count > 0)
+            {
+                <ul class="import-errors">
+                    @foreach (var e in _result.Errors)
+                    {
+                        <li>@(e.Line > 0 ? $"{e.Line}행: " : null)@e.Message</li>
+                    }
+                </ul>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const long MaxFileBytes = 5 * 1024 * 1024;
+
+    [Parameter] public long? CourseId { get; set; }
+
+    [Parameter] public EventCallback<ImportResultDto> OnImported { get; set; }
+
+    private readonly string _group = $"mode-{Guid.NewGuid():N}";
+    private ImportMode _mode = ImportMode.Append;
+    private bool _busy;
+    private string? _error;
+    private ImportResultDto? _result;
+
+    private async Task ImportAsync(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        _result = null;
+        _busy = true;
+        try
+        {
+            string csv;
+            await using (var stream = e.File.OpenReadStream(MaxFileBytes))
+            using (var reader = new StreamReader(stream, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+            {
+                csv = await reader.ReadToEndAsync();
+            }
+            _result = CourseId is { } id
+                ? await Api.ImportCourseAsync(id, csv, _mode)
+                : await Api.ImportManyAsync(csv, _mode);
+            if (_result.Errors.Count == 0) await OnImported.InvokeAsync(_result);
+        }
+        catch (IOException)
+        {
+            _error = "파일이 너무 큽니다. 5MB 이하의 CSV만 가져올 수 있습니다.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Summary(ImportResultDto r)
+    {
+        if (r.Errors.Count > 0) return $"{r.Errors.Count}개 행에 문제가 있어 아무것도 바꾸지 않았습니다.";
+        var parts = new List<string>();
+        if (r.CoursesCreated > 0) parts.Add($"코스 {r.CoursesCreated}개 생성");
+        parts.Add($"카드 {r.Inserted}장 추가");
+        if (r.Updated > 0) parts.Add($"{r.Updated}장 수정");
+        if (r.Deleted > 0) parts.Add($"{r.Deleted}장 삭제");
+        return "가져왔습니다: " + string.Join(", ", parts) + ".";
+    }
+}

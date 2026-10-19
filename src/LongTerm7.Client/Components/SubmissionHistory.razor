@@ -1,0 +1,145 @@
+@* 카드의 제출 기록. 최근 10개부터 보여주고, 목록 끝이 화면에 들어오면 10개씩 더 불러온다. *@
+@implements IAsyncDisposable
+@inject ApiClient Api
+@inject BrowserInterop Browser
+
+<section class="history" aria-live="polite">
+    <h3>@Title</h3>
+    <ErrorBanner Message="@_error" />
+    @if (_items.Count == 0 && !_loading && _error is null)
+    {
+        <p class="muted small">@EmptyText</p>
+    }
+    <ol>
+        @foreach (var s in _items)
+        {
+            <li class="@(s.Id == HighlightId ? "latest" : null)">
+                <div>
+                    <div class="meta">
+                        <time datetime="@s.SubmittedAt.ToString("O")">@Format.Time(s.SubmittedAt)</time>
+                        @if (s.Grade is { } grade)
+                        {
+                            <span class="grade-badge @CardGrades.CssClass(grade)" title="채점">@CardGrades.Label(grade)</span>
+                        }
+                    </div>
+                    <span class="text">@s.Text</span>
+                </div>
+                <CopyButton Text="@s.Text" Label="제출 문장" />
+            </li>
+        }
+    </ol>
+    @if (_loading)
+    {
+        <LoadingState />
+    }
+    else if (_nextBefore is not null)
+    {
+        <button type="button" class="btn btn-quiet more" @onclick="LoadMoreAsync">더 보기</button>
+    }
+    <div class="sentinel" @ref="_sentinel"></div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public long CardId { get; set; }
+
+    /// <summary>값이 바뀌면 처음부터 다시 불러온다 (새로 제출한 뒤).</summary>
+    [Parameter] public int RefreshToken { get; set; }
+
+    /// <summary>방금 제출한 문장처럼 눈에 띄게 할 Submission.</summary>
+    [Parameter] public long? HighlightId { get; set; }
+
+    [Parameter] public string Title { get; set; } = "지난 제출 문장";
+
+    [Parameter] public string EmptyText { get; set; } = "아직 제출한 문장이 없습니다.";
+
+    private readonly List<SubmissionDto> _items = [];
+    private long? _nextBefore;
+    private bool _loading;
+    private string? _error;
+    private ElementReference _sentinel;
+    private IJSObjectReference? _observer;
+    private DotNetObjectReference<SubmissionHistory>? _self;
+    private (long CardId, int Token)? _loadedFor;
+    private bool _rearm;
+    private int _generation;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor == (CardId, RefreshToken)) return;
+        _loadedFor = (CardId, RefreshToken);
+        _items.Clear();
+        _nextBefore = null;
+        _error = null;
+        await LoadAsync(before: null);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _self = DotNetObjectReference.Create(this);
+            try
+            {
+                _observer = await Browser.ObserveSentinelAsync(_sentinel, _self);
+            }
+            catch (JSException)
+            {
+                // IntersectionObserver가 없으면 "더 보기" 버튼으로 넘긴다
+            }
+        }
+        else if (_rearm && _observer is not null)
+        {
+            _rearm = false;
+            await _observer.InvokeVoidAsync("rearm");
+        }
+    }
+
+    [JSInvokable]
+    public Task OnSentinelVisible() => LoadMoreAsync();
+
+    private async Task LoadMoreAsync()
+    {
+        if (_loading || _nextBefore is null) return;
+        await LoadAsync(_nextBefore);
+    }
+
+    private async Task LoadAsync(long? before)
+    {
+        var generation = ++_generation;
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            var page = await Api.GetSubmissionsAsync(CardId, before);
+            if (generation != _generation) return; // 그 사이 다른 카드로 바뀌었다
+            _items.AddRange(page.Items.Where(s => _items.All(x => x.Id != s.Id)));
+            _nextBefore = page.NextBefore;
+            _rearm = _nextBefore is not null;
+        }
+        catch (ApiException ex)
+        {
+            if (generation == _generation) _error = ex.Message;
+        }
+        finally
+        {
+            if (generation == _generation) _loading = false;
+        }
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_observer is not null)
+        {
+            try
+            {
+                await _observer.InvokeVoidAsync("disconnect");
+                await _observer.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+        _self?.Dispose();
+    }
+}

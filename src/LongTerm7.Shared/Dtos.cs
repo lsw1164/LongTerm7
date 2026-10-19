@@ -1,0 +1,139 @@
+using System.Text.Json.Serialization;
+
+namespace LongTerm7.Shared;
+
+// API 계약 (docs/design.md §5). 서버와 클라이언트가 같이 쓴다.
+// 용어 (§1): Course(큰 학습 묶음) → Day(하루에 새로 배우는 분량) → Card(문장 또는 단어 하나). 진도(Progress)는 공부한 날에만 1 오르는 N이다.
+
+public sealed record MeDto(long Id, string Email, string Name, string? PictureUrl, string TimeZone, int RolloverHour, string Today);
+
+public sealed record DevLoginRequest(string Email, string? Name);
+
+public sealed record AuthProvidersDto(bool Google, bool Dev);
+
+public sealed record UpdateSettingsRequest(string TimeZone, int RolloverHour);
+
+/// <summary>출제 방향: 문제로 보여 줄 쪽과 답할 쪽. CSV의 korean, english 열은 방향과 상관없이 그대로다.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CardDirection>))]
+public enum CardDirection
+{
+    KoreanToEnglish,
+    EnglishToKorean,
+}
+
+/// <summary>
+/// Progress는 진도(N)다. 진행 중일 때만 있고, 회차를 넘어 계속 커진다 (예: 108).
+/// Day와 Round는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. DayCount는 카드가 있는 마지막 Day 번호(한 회차의 길이)다.
+/// </summary>
+public sealed record CourseDto(
+    long Id,
+    string Name,
+    int DayCapacity,
+    CardDirection Direction,
+    int CardCount,
+    int DayCount,
+    bool IsActive,
+    int? Progress,
+    int? Day,
+    int? Round,
+    int SortOrder);
+
+public sealed record UpsertCourseRequest(
+    string Name,
+    int DayCapacity = CourseDefaults.DayCapacity,
+    CardDirection Direction = CardDirection.KoreanToEnglish,
+    int? SortOrder = null);
+
+/// <summary>진행을 켤 때의 진도. 1회차에서는 시작할 Day 번호와 같다.</summary>
+public sealed record ActivateCourseRequest(int StartProgress = 1);
+
+/// <summary>오늘의 진도를 직접 고친다.</summary>
+public sealed record SetProgressRequest(int Progress);
+
+/// <summary>Day는 카드가 속한 Day(1..DayCapacity), Position은 그 Day 안의 순서(1부터)다.</summary>
+public sealed record CardDto(long Id, long CourseId, int Day, int Position, string Korean, string English, string? Note, int SubmissionCount);
+
+/// <summary>
+/// 만들 때: Day가 null이면 마지막 Day 다음에 새 Day를 만든다. Position이 null이면 그 Day의 맨 뒤에 붙인다.
+/// 고칠 때: Day나 Position이 null이면 그대로 둔다. Day를 바꾸면 그 Day의 맨 뒤(또는 Position)로 옮긴다.
+/// </summary>
+public sealed record UpsertCardRequest(string Korean, string English, string? Note = null, int? Day = null, int? Position = null);
+
+public sealed record TodayDto(string Today, IReadOnlyList<TodayCourseDto> Courses);
+
+/// <summary>
+/// Progress는 오늘의 진도, Day와 Round는 오늘 새로 배우는 Day와 회차다.
+/// Done과 Total은 7차 세트(Slots)만 센다. 보강은 ReinforceDone/ReinforceTotal로 따로 센다.
+/// ReinforceBacklog는 오늘 복습할 때가 됐지만 하루 상한(CourseDefaults.MaxReinforcePerDay)에 걸려 내일 이후로 넘어간 보강 카드 수다.
+/// Cards는 7차 카드 다음에 보강 카드(StudyCardDto.Reinforce)가 온다.
+/// </summary>
+public sealed record TodayCourseDto(
+    long CourseId,
+    string Name,
+    CardDirection Direction,
+    int Progress,
+    int Day,
+    int Round,
+    int DayCount,
+    IReadOnlyList<SlotDto> Slots,
+    int Done,
+    int Total,
+    IReadOnlyList<StudyCardDto> Cards,
+    int ReinforceDone,
+    int ReinforceTotal,
+    int ReinforceBacklog);
+
+/// <summary>오늘 세트의 칸 하나. Label은 "0일차" … "15일 후".</summary>
+public sealed record SlotDto(string Label, int Offset, int Day, int Round, int Done, int Total);
+
+/// <summary>
+/// 영작 화면에 쓰는 카드. 슬롯 순서(0일차 → 15일 후), 그 안에서는 Day 안의 Position 순으로 온다. 그 뒤에 보강 카드가 급한 순서로 온다.
+/// Prompt는 출제 방향에 따라 korean 또는 english다. 답은 제출한 뒤 SubmitResultDto.Answer로 받는다.
+/// Reinforce가 true면 7차를 마친 뒤 다시 보는 보강 카드이고, SlotLabel은 "보강"이다.
+/// </summary>
+public sealed record StudyCardDto(long CardId, string SlotLabel, int Day, string Prompt, string? Note, bool DoneToday, bool Reinforce = false);
+
+public sealed record SubmitRequest(string Text);
+
+/// <summary>추천 답안을 보고 스스로 매기는 채점 (Anki와 같은 4단계). UI 이름은 다시 / 어려움 / 보통 / 쉬움.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<CardGrade>))]
+public enum CardGrade
+{
+    Again = 1,
+    Hard = 2,
+    Good = 3,
+    Easy = 4,
+}
+
+/// <summary>제출 하나에 채점을 매기거나 바꾼다.</summary>
+public sealed record GradeRequest(CardGrade Grade);
+
+/// <summary>Answer는 출제 방향에 따른 추천 답안이다 (한→영이면 english, 영→한이면 korean).</summary>
+public sealed record SubmitResultDto(SubmissionDto Submission, string Answer, string? Note);
+
+/// <summary>Grade는 아직 채점하지 않았으면 null이다.</summary>
+public sealed record SubmissionDto(long Id, long CardId, string Text, DateTime SubmittedAt, string StudyDate, CardGrade? Grade = null);
+
+/// <summary>제출 기록 한 페이지. Items는 제출(Submission)들이다.</summary>
+public sealed record SubmissionPageDto(IReadOnlyList<SubmissionDto> Items, long? NextBefore);
+
+public sealed record ImportResultDto(int Inserted, int Updated, int Deleted, int CoursesCreated, IReadOnlyList<ImportErrorDto> Errors);
+
+public sealed record ImportErrorDto(int Line, string Message);
+
+/// <summary>Course → Day → Card. Course에는 기본 100개의 Day가 있고, Day마다 카드를 여러 장 담는다.</summary>
+public static class CourseDefaults
+{
+    public const int DayCapacity = 100;
+    public const int MaxDayCapacity = 1000;
+    public const int MaxCardsPerDay = 50;
+
+    /// <summary>코스마다 하루에 보여 줄 보강 카드 수. 넘는 카드는 다음 날로 넘어간다.</summary>
+    public const int MaxReinforcePerDay = 20;
+}
+
+public static class SubmissionPaging
+{
+    public const int DefaultLimit = 10;
+    public const int MaxLimit = 50;
+}

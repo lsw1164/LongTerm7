@@ -1,0 +1,112 @@
+@page "/settings"
+@inject ApiClient Api
+@inject CookieAuthStateProvider Auth
+@inject BrowserInterop Browser
+
+<PageTitle>설정 - LongTerm7</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>설정</h1>
+        <p class="sub">@Auth.Me?.Email</p>
+    </div>
+</div>
+
+<form class="card" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+    <h2 class="small" style="margin-bottom:6px">학습일 기준</h2>
+    <p class="hint" style="margin-bottom:16px">
+        하루가 바뀌는 시각입니다. 새벽 4시로 두면 새벽 1시에 한 복습도 전날 공부로 셉니다.
+        @if (Auth.Me is { } me)
+        {
+            <span class="num">지금 학습일은 @me.Today 입니다.</span>
+        }
+    </p>
+    <div class="form-grid">
+        <label class="field wide">
+            <span>시간대</span>
+            <input class="input" @bind="_timeZone" list="tz-suggestions" required />
+            <datalist id="tz-suggestions">
+                @foreach (var tz in Suggestions)
+                {
+                    <option value="@tz"></option>
+                }
+            </datalist>
+        </label>
+        <label class="field">
+            <span>하루가 바뀌는 시각</span>
+            <select class="input" @bind="_rolloverHour">
+                @for (var h = 0; h <= 12; h++)
+                {
+                    <option value="@h">@(h == 0 ? "자정" : $"새벽 {h}시")</option>
+                }
+            </select>
+        </label>
+    </div>
+    @if (!string.IsNullOrEmpty(_browserTimeZone) && _browserTimeZone != _timeZone)
+    {
+        <p class="hint" style="margin-top:10px">
+            이 브라우저의 시간대는 <code>@_browserTimeZone</code>입니다.
+            <button type="button" class="btn btn-quiet" @onclick="() => _timeZone = _browserTimeZone">이 시간대 쓰기</button>
+        </p>
+    }
+    <ErrorBanner Message="@_error" />
+    <ErrorBanner Ok Message="@_notice" />
+    <div class="actions" style="margin-top:14px">
+        <button type="submit" class="btn btn-primary" disabled="@_busy">저장</button>
+    </div>
+</form>
+
+@code {
+    private static readonly string[] Suggestions = ["Asia/Seoul", "Asia/Tokyo", "America/Los_Angeles", "America/New_York", "Europe/London", "UTC"];
+
+    private string _timeZone = "Asia/Seoul";
+    private int _rolloverHour = 4;
+    private string? _browserTimeZone;
+    private bool _busy;
+    private string? _error;
+    private string? _notice;
+
+    protected override void OnInitialized()
+    {
+        if (Auth.Me is { } me)
+        {
+            _timeZone = me.TimeZone;
+            _rolloverHour = me.RolloverHour;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        try
+        {
+            _browserTimeZone = await Browser.TimeZoneAsync();
+            StateHasChanged();
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        _error = null;
+        _notice = null;
+        try
+        {
+            var me = await Api.UpdateSettingsAsync(new UpdateSettingsRequest(_timeZone.Trim(), _rolloverHour));
+            _timeZone = me.TimeZone;
+            _rolloverHour = me.RolloverHour;
+            _notice = $"저장했습니다. 지금 학습일은 {me.Today}입니다.";
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

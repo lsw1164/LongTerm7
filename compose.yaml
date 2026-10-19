@@ -1,0 +1,42 @@
+# 로컬 실행: 서버 + Postgres (docs/deploy.md "Podman으로 로컬 실행").
+#   podman compose up -d --build     # http://localhost:8080
+#   podman compose down              # 멈춤 (데이터는 pgdata 볼륨에 남는다)
+# docker compose로도 그대로 동작한다.
+# Google 로그인 값은 같은 폴더의 .env(scripts/setup-wizard.sh가 만든다)에서 읽는다.
+
+services:
+  db:
+    image: docker.io/library/postgres:17-alpine
+    environment:
+      POSTGRES_DB: longterm7
+      POSTGRES_USER: longterm7
+      POSTGRES_PASSWORD: ${LT7_DB_PASSWORD:-longterm7}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U longterm7 -d longterm7"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  app:
+    build: .
+    image: localhost/longterm7:latest
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      Database__Provider: Postgres
+      # 비밀번호 인증이라 GSS(Kerberos)는 쓰지 않는다. 켜 두면 이미지에 없는 libgssapi_krb5를 찾느라 오류 로그가 남는다.
+      ConnectionStrings__Default: Host=db;Database=longterm7;Username=longterm7;Password=${LT7_DB_PASSWORD:-longterm7};GSS Encryption Mode=Disable
+      Auth__Google__ClientId: ${Auth__Google__ClientId:-}
+      Auth__Google__ClientSecret: ${Auth__Google__ClientSecret:-}
+      # 이 컴퓨터에서만 열리므로(127.0.0.1) Google 설정 없이도 쓸 수 있게 개발용 로그인을 켠다.
+      Auth__DevLogin: ${LT7_DEV_LOGIN:-true}
+    ports:
+      - "127.0.0.1:8080:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

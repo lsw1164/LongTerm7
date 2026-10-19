@@ -1,0 +1,31 @@
+@* 오늘 세트의 칸. 위쪽 리본은 복습 간격(0, 1, 2, 3, 6, 13, 28일)을 로그 눈금으로 보여준다. *@
+
+<div class="ribbon" aria-hidden="true">
+    @foreach (var slot in Slots)
+    {
+        <i class="@StateOf(slot)" style="left:@Position(slot.Offset)%" title="@slot.Label"></i>
+    }
+</div>
+<ul class="chips" aria-label="오늘 복습할 Day">
+    @foreach (var slot in Slots)
+    {
+        var done = slot.Total > 0 && slot.Done >= slot.Total;
+        <li class="chip @(done ? "done" : null)">
+            <span class="label">@slot.Label</span>
+            <b>@Format.Day(slot.Day)</b>
+            <span class="count">@(done ? "✓ " : null)@slot.Done/@slot.Total</span>
+        </li>
+    }
+</ul>
+
+@code {
+    private const int MaxOffset = 28;
+
+    [Parameter, EditorRequired] public IReadOnlyList<SlotDto> Slots { get; set; } = [];
+
+    private static string Position(int offset) =>
+        (Math.Log(1 + offset) / Math.Log(1 + MaxOffset) * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string? StateOf(SlotDto slot) =>
+        slot.Total > 0 && slot.Done >= slot.Total ? "done" : slot.Done > 0 ? "partial" : null;
+}

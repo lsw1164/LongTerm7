@@ -1,0 +1,46 @@
+@* 문장을 클립보드에 복사하는 아이콘 버튼. 복사하면 잠깐 체크 표시로 바뀐다.
+   마우스로 눌러도 포커스를 가져가지 않는다: 영작 화면에서 복사한 뒤 Enter가 다음 문제로 넘어가야 한다. *@
+@implements IDisposable
+@inject BrowserInterop Browser
+
+<button type="button" class="copy @_status" title="@Tip" aria-label="@($"{Label} 복사")"
+        @onclick="CopyAsync" @onmousedown:preventDefault>
+    @(_status == "copied" ? Icons.Check : Icons.Copy)
+</button>
+<span class="sr-only" role="status">@(_status is null ? null : Tip)</span>
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>무엇을 복사하는지. 화면 낭독기와 툴팁에 쓴다.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    private string? _status;
+    private CancellationTokenSource? _reset;
+
+    private string Tip => _status switch
+    {
+        "copied" => "복사했습니다",
+        "failed" => "복사하지 못했습니다",
+        _ => $"{Label} 복사",
+    };
+
+    private async Task CopyAsync()
+    {
+        _status = await Browser.CopyTextAsync(Text) ? "copied" : "failed";
+        StateHasChanged(); // 이벤트 처리기는 끝날 때만 다시 그리므로, 기다리기 전에 체크 표시를 보여준다
+        _reset?.Cancel();
+        _reset = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(1500, _reset.Token);
+        }
+        catch (TaskCanceledException)
+        {
+            return; // 그 사이 다시 눌렀다
+        }
+        _status = null;
+    }
+
+    public void Dispose() => _reset?.Cancel();
+}

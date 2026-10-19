@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/LongTerm7.Client/LongTerm7.Client.csproj" />
+    <Project Path="src/LongTerm7.Domain/LongTerm7.Domain.csproj" />
+    <Project Path="src/LongTerm7.Server/LongTerm7.Server.csproj" />
+    <Project Path="src/LongTerm7.Shared/LongTerm7.Shared.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/LongTerm7.Domain.Tests/LongTerm7.Domain.Tests.csproj" />
+    <Project Path="tests/LongTerm7.Server.Tests/LongTerm7.Server.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,233 @@
+# LongTerm7 설계
+
+- 작성일: 2026-10-18
+- 대상: 한국어를 보고 영어로 쓰는(코스에 따라 그 반대로도 쓰는) 7차 복습 영어 학습 앱
+- 참고: `~/projects/review-buddy` (복습 일정 규칙), https://studianreview.com/ (영작 화면 UX)
+
+## 0. 결정 사항과 가정
+
+사용자가 답하지 않은 질문은 추천안을 기본값으로 삼았다. 바꾸기 쉽게 경계를 나눠 두었다.
+
+| # | 결정 | 근거 / 바꾸는 방법 |
+|---|---|---|
+| D1 | Course → Day → Card (2026-10-18 사용자 확인) | Course에는 Day가 기본 100개 있고, Day마다 카드를 여러 장(최대 50) 담는다. Day마다 카드 수는 달라도 된다. 카드는 문장일 수도 단어일 수도 있다 (한국어 + 영어 + 메모). CSV 한 줄 = 카드 한 장이고 `day` 열로 Day를 정한다. 처음 이름은 Section → Day → Item이었고, `CourseDayCard` 마이그레이션이 데이터를 그대로 둔 채 이름만 바꾼다. |
+| D2 | 일정은 진도(N) | review-buddy와 같은 규칙. 공부한 날에만 진도가 1 오른다. |
+| D3 | 마지막 Day를 지나면 2회차로 순환 | 한 회차는 카드가 있는 마지막 Day까지다 (`DayCount`). Day 수(`DayCapacity`)가 아니다. Day가 100개 다 차 있으면 진도 101 = 2회차 Day 1. |
+| D4 | Course는 사용자마다 따로 가진다 | 공유 콘텐츠는 범위 밖. |
+| D5 | "복습 완료" = 제출 | 자동 채점이 없다. 제출하면 추천 답안을 보여주고 스스로 비교한다 (studianreview도 같다). |
+| D6 | 인프라는 보류 (2026-10-18 사용자 결정) | 당분간 Podman으로 서버와 Postgres를 로컬 컨테이너로 돌린다 (`compose.yaml`). 인프라가 정해지면 같은 이미지(서버가 Blazor 클라이언트와 `/api`를 같이 서빙)를 올린다. |
+| D7 | DB는 EF Core | SQLite(기본)와 Postgres를 `Database:Provider`로 고른다. 마이그레이션은 provider마다 따로 둔다. Cloudflare D1은 EF provider가 없어 범위에서 뺀다. |
+| D8 | 인증은 서버가 처리하는 Google OIDC (BFF) | 서버의 `AddOpenIdConnect` + 쿠키. 토큰은 브라우저로 가지 않는다. Data Protection 키는 DB에 둔다. 실제 Google 계정으로 확인하는 일은 미루고, 당분간 개발용 로그인으로 쓴다 (2026-10-18 사용자 결정). |
+| D9 | 출제 방향은 코스마다 사용자가 고른다 (2026-10-18 사용자 결정) | 한→영(기본)과 영→한. 카드의 `korean`, `english`는 방향과 상관없이 그대로이고, 방향은 무엇을 문제로 보여 주고 무엇을 추천 답안으로 줄지만 정한다. |
+| D10 | 카드마다 스스로 채점하고, 7차를 마쳐도 애매한 카드는 보강으로 더 본다 (2026-10-18 사용자 결정) | 채점은 Anki처럼 4단계(다시, 어려움, 보통, 쉬움). 7차의 마지막 칸(15일 후)에서 다시나 어려움이면 보강에 들어간다. 7차 일정과 진도는 그대로 두고, 7차 도중의 채점은 일정에 영향을 주지 않는다. |
+| D11 | 보강은 달력 날짜 기준이라 쉬면 쌓인다 (2026-10-18 사용자 결정) | 쉬는 동안에도 잊기 때문이다. 쌓인 카드는 코스마다 하루 20장까지, 간격에 비해 많이 밀린 순서로 보여 준다. 새 Day를 배우는 7차 일정은 지금처럼 진도 기준이라 쌓이지 않는다. |
+
+## 1. 용어
+
+- **Course (코스)**: 큰 학습 묶음 (교재 하나). 예: "기본동사100 SmallTalk". Day를 `DayCapacity`개(기본 100, 최대 1000) 담는다.
+- **Day**: 코스 안에서 하루에 새로 배우는 분량. 번호는 1..`DayCapacity`이고, Day마다 카드를 최대 50장 담는다.
+  - `DayCount` = 카드가 있는 마지막 Day 번호. 한 회차의 길이다. 중간에 빈 Day가 있으면 그 슬롯은 0/0으로 나온다.
+  - 오늘 할 전체 분량은 Day 하나가 아니라 **오늘 세트**다 (새 Day + 복습 Day 최대 6개, §2.2).
+- **Card (카드, 세는 단위 "장")**: Day를 이루는 문장 또는 단어 하나. 한국어(`Korean`), 영어(`English`), 메모(`Note`). `Day`와 Day 안 순서 `Position`(1..n, 빈틈 없음)을 가진다.
+- **출제 방향 (`Direction`)**: 코스 설정. `KoreanToEnglish`(한→영, 기본)는 한국어를 보여 주고 영어를 쓴다. `EnglishToKorean`(영→한)은 반대다. JSON에는 이름 문자열로 나간다.
+- **진행 중 코스**: 사용자가 "진행"을 켠 코스. 오늘 복습 화면에 나온다.
+- **진도 (Progress, N)**: 진행 중 코스가 지금까지 나아간 날 수. 1부터 시작하고 회차가 넘어가도 계속 커진다 (예: 101).
+  - API의 `CourseDto.Progress`, `TodayCourseDto.Progress`, `SetProgressRequest.Progress`, `ActivateCourseRequest.StartProgress`가 진도다.
+  - `CourseDto.Day`/`Round`, `TodayCourseDto.Day`/`Round`는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. 카드가 아직 없으면 1회차 Day N으로 본다.
+  - `SlotDto.Day`, `StudyCardDto.Day`, `CardDto.Day`도 한 회차 안의 Day(1..DayCount)다.
+- **Submission (제출)**: 사용자가 카드에 제출한 답. 추천 답안을 본 뒤 매긴 **채점(Grade)**을 함께 가진다: 다시(Again), 어려움(Hard), 보통(Good), 쉬움(Easy).
+- **보강 (Reinforce)**: 7차를 마쳤는데도 확실하지 않은 카드를 카드 단위로 더 보는 복습 (§2.5).
+
+## 2. 일정 규칙 (LongTerm7.Domain)
+
+### 2.1 학습일 (StudyDate)
+
+- 사용자 시간대(기본 `Asia/Seoul`)에서 `RolloverHour`(기본 4)시간을 뺀 날짜. 새벽 4시 전에 한 공부는 전날로 센다.
+- 제출할 때 서버가 계산해서 `Submission.StudyDate`(`YYYY-MM-DD`)에 저장한다.
+
+### 2.2 오늘 세트 (Schedule)
+
+- `OFFSETS = [0, 1, 2, 3, 6, 13, 28]`
+- `LABELS = ["0일차", "1일차", "2일차", "3일차", "3일 후", "7일 후", "15일 후"]`
+- 슬롯마다 `x = N − offset` (N은 진도).
+  - `x < 1`이면 그 슬롯은 없다 (1회차 초반).
+  - `day = ((x − 1) mod DayCount) + 1`, `round = floor((x − 1) / DayCount) + 1`.
+- 같은 day가 두 번 나오면 (DayCount가 작을 때) 앞 슬롯만 남긴다.
+- `DayCount`는 카드가 있는 마지막 Day 번호다. `DayCount = 0`이면 슬롯이 없다.
+- 슬롯 간격(0, 1, 2, 3, 6, 13, 28)은 달력 날짜가 아니라 진도(공부한 날 수) 기준이다. 쉬는 날에는 진도가 오르지 않으므로 복습도 함께 밀린다.
+
+DayCount = 100일 때 (review-buddy §3.1과 같다):
+
+| 진도 N | day |
+|---|---|
+| 96 | 96, 95, 94, 93, 90, 83, 68 |
+| 100 | 100, 99, 98, 97, 94, 87, 72 |
+| 110 | 10, 9, 8, 7, 4, 97, 82 |
+| 101 | 1, 100, 99, 98, 95, 88, 73 |
+| 5 | 5, 4, 3, 2 |
+| 3 | 3, 2, 1 |
+
+### 2.3 진도 진행 (기준점)
+
+- 진행 중 코스는 기준점 `{AnchorProgress, AnchorDate}`를 가진다.
+- 오늘의 진도 = `AnchorProgress` + (`AnchorDate` ≤ d < 오늘인 학습일 d 가운데 그 코스에 제출이 있는 날의 수).
+  - 오늘 제출은 세지 않는다. 그래서 오늘 공부해도 오늘의 진도는 바뀌지 않는다.
+  - 쉬는 날에는 진도가 오르지 않는다.
+- 계산이 끝나면 기준점을 `{진도, 오늘}`로 다시 저장한다. 그 뒤로는 오래된 제출을 다시 셀 필요가 없다.
+- 진행을 켜면 기준점은 `{시작 진도(기본 1), 오늘}`이다.
+- 사용자가 진도를 직접 고치면 기준점은 `{입력값, 오늘}`이다.
+
+### 2.4 오늘 완료
+
+- 슬롯의 Day에 속한 카드마다 오늘 학습일의 Submission이 하나 이상 있으면 그 카드는 오늘 완료다. 채점은 완료 조건이 아니다 (Enter가 보통으로 채점하므로 보통은 함께 남는다).
+- 슬롯의 `Done`은 완료한 카드 수, `Total`은 Day의 카드 수다.
+- 진도는 그날 그 코스에 제출이 하나라도 있으면 오른다. 보강 카드만 풀어도 공부한 날이다.
+
+### 2.5 채점과 보강 (Reinforcement)
+
+- 제출할 때 서버는 그 카드가 오늘 7차 세트의 어느 칸에 있는지(`ScheduleOffset`, 0..28)를 함께 저장한다. 세트 밖이면 null이다.
+- 채점은 제출마다 하나다. 나중에 바꿀 수 있다. 같은 학습일에 여러 번 채점했으면 그날의 마지막 채점만 센다.
+- 보강 상태는 저장하지 않는다. 카드의 채점 기록을 처음부터 따라가서 구한다 (`Reinforcement.Replay`). 그래서 채점을 바꿔도 되돌릴 것이 없다.
+- 간격(일): `[1, 3, 7, 14, 30]`.
+- 들어오기: 보강 밖의 카드가 15일 후 칸(offset 28)에서
+  - 다시 → 1일 간격으로 시작, 어려움 → 3일 간격으로 시작.
+  - 보통, 쉬움이면 들어오지 않는다. 다른 칸의 채점도 들어오는 데 쓰지 않는다.
+- 보강 중에 다시 봤을 때 (학습일 d, 마지막으로 본 날 L):
+  - 다시 → 1일 간격. 어려움 → 같은 간격. 보통 → 한 칸 위. 쉬움 → 두 칸 위.
+  - 늦게 봤으면 지난 날 수(d − L) 이하인 가장 긴 간격까지는 인정하고 거기서 올라간다. 예: 3일 간격인데 10일 뒤에 보통 → 7일까지 인정, 다음은 14일.
+  - 30일 간격을 넘어서면 보강을 마친다. 나중에 2회차의 15일 후 칸에서 다시 들어올 수 있다.
+  - 2회차 7차 세트에서 본 것도 보강 복습으로 센다.
+- 오늘의 보강 목록 (학습일 T):
+  - T 전날까지의 채점으로 구한 상태에서 다음 날짜가 T 이하인 카드. 그래서 오늘 채점해도 목록은 하루 동안 그대로이고, 채점한 카드는 완료로 센다.
+  - 오늘 7차 세트에 이미 있는 카드는 뺀다.
+  - 순서: (T − L) / 간격이 큰 것부터, 그다음 다음 날짜, Day, Position 순.
+  - 코스마다 하루 `MaxReinforcePerDay`(20)장까지. 넘는 수는 `ReinforceBacklog`로 알려 주고 다음 날로 넘긴다.
+- 한계: Day가 28개 이하인 코스는 같은 Day가 앞 칸과 겹쳐 15일 후 칸이 빠질 수 있다. 그런 날에는 보강에 들어오지 않는다.
+- 채점과 offset이 없는 예전 제출은 보강에 쓰지 않는다.
+
+## 3. 데이터 모델 (EF Core)
+
+| 테이블 | 열 |
+|---|---|
+| Users | Id, Subject (unique, `google:{sub}` 또는 개발용 `dev:{email}`), Email, Name, PictureUrl, TimeZone, RolloverHour, CreatedAt |
+| Courses | Id, UserId → Users, Name, DayCapacity, Direction (int, 0 = 한→영), IsActive, AnchorProgress?, AnchorDate?, SortOrder, CreatedAt, UpdatedAt |
+| Cards | Id, CourseId → Courses (cascade), Day, Position (Day 안 순서), Korean, English, Note?, CreatedAt, UpdatedAt. index (CourseId, Day, Position). 순서를 다시 매기는 동안 잠깐 겹칠 수 있어서 unique로 두지 않는다 |
+| Submissions | Id, UserId, CardId → Cards (cascade), CourseId, Text, SubmittedAt, StudyDate, Grade? (1 다시..4 쉬움), ScheduleOffset? (제출한 날의 7차 칸). index (CardId, Id), (CourseId, StudyDate) |
+| DataProtectionKeys | EF Core Data Protection 기본 테이블 |
+
+- id는 `long`, 날짜는 `string`(YYYY-MM-DD), 시각은 UTC `DateTime`이다. Postgres로 옮겨도 그대로 쓰기 위해서다.
+- 코스 이름은 사용자 안에서 unique다. 여러 코스를 한 번에 import할 때 이름으로 찾는다.
+
+## 4. CSV
+
+- 인코딩은 UTF-8이다. export하면 BOM을 붙여서 Excel에서도 열린다. 줄바꿈은 CRLF이고 RFC 4180 따옴표 규칙을 따른다.
+- 첫 줄은 헤더다. 열 이름은 대소문자를 가리지 않고, 순서는 자유다.
+- 열은 출제 방향과 상관없이 늘 `korean`, `english`다.
+- **코스 하나**: `day,korean,english,note`
+  - `korean`과 `english`는 필수다.
+  - `day`는 카드가 들어갈 Day 번호다. 같은 Day 안의 순서는 파일에 나온 순서다.
+  - `day`가 빈 행은 한 행이 Day 하나가 되어 마지막 Day 뒤에 차례로 붙는다. 마지막 Day는 파일의 가장 큰 `day`이고, append면 기존 카드의 마지막 Day도 함께 본다.
+- **여러 코스**: `course,day,korean,english,note`
+  - `course`는 필수다. 같은 이름의 코스가 없으면 새로 만든다. 새 코스의 Day 수는 100과 파일의 마지막 Day 가운데 큰 값이다.
+  - 예전 헤더 `section`도 `course`로 읽는다 (둘 다 있으면 `course`).
+- import 모드 (Day마다 따로 적용한다):
+  - `append`(기본): 그 Day의 기존 카드 뒤에 붙인다.
+  - `replace`: Day d의 i번째 행이 Day d의 기존 i번째 카드를 고친다. 그래서 그 카드의 제출 기록이 남는다. 남는 기존 카드는 지우고, 모자라면 새로 만든다. 파일에 없는 Day의 카드는 지운다.
+- `day`가 Day 수(`DayCapacity`)를 넘거나 한 Day의 카드가 50장을 넘으면, 아무것도 바꾸지 않고 400을 돌려준다. 행 번호가 붙은 오류 목록도 같은 방식으로 돌려준다.
+- 예전 형식(`position` 열)은 읽지 않는다. `position` 열은 무시되어 한 행이 Day 하나가 된다.
+
+## 5. API 계약 (`/api`, JSON camelCase)
+
+DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려주고, 클라이언트는 로그인 화면을 보여준다.
+
+### 인증
+
+| Method | Path | 설명 |
+|---|---|---|
+| GET | `/api/auth/login?returnUrl=/` | Google로 리디렉트 (브라우저 이동) |
+| GET | `/signin-oidc` | OIDC 콜백 (미들웨어가 처리) |
+| POST | `/api/auth/logout` | 쿠키 삭제, 204 |
+| GET | `/api/auth/me` | `MeDto` 또는 401 |
+| POST | `/api/auth/dev-login` | **Development 환경 전용**. `DevLoginRequest` → 쿠키 발급, 204 |
+| GET | `/api/auth/providers` | `AuthProvidersDto` (`google`, `dev` 사용 가능 여부) |
+| PUT | `/api/me/settings` | `UpdateSettingsRequest` → `MeDto` |
+
+### Course
+
+| Method | Path | 요청 → 응답 |
+|---|---|---|
+| GET | `/api/courses` | → `CourseDto[]` (SortOrder, Id 순) |
+| POST | `/api/courses` | `UpsertCourseRequest` → 201 `CourseDto`. `direction`을 빼면 한→영 |
+| GET | `/api/courses/{id}` | → `CourseDto` |
+| PUT | `/api/courses/{id}` | `UpsertCourseRequest` → `CourseDto` |
+| DELETE | `/api/courses/{id}` | → 204 |
+| POST | `/api/courses/{id}/activate` | `ActivateCourseRequest` → `CourseDto` |
+| POST | `/api/courses/{id}/deactivate` | → `CourseDto` |
+| PUT | `/api/courses/{id}/progress` | `SetProgressRequest` → `CourseDto` (오늘의 진도를 바꾼다) |
+
+### Card
+
+| Method | Path | 요청 → 응답 |
+|---|---|---|
+| GET | `/api/courses/{id}/cards` | → `CardDto[]` (Day, Position 순) |
+| POST | `/api/courses/{id}/cards` | `UpsertCardRequest` → 201 `CardDto`. `day`가 없으면 마지막 Day 다음에 새 Day를 만든다. Day 수를 넘거나 그 Day가 가득 차면 400 |
+| GET | `/api/cards/{id}` | → `CardDto` |
+| PUT | `/api/cards/{id}` | `UpsertCardRequest` → `CardDto`. `day`를 바꾸면 그 Day의 맨 뒤로 옮긴다 |
+| DELETE | `/api/cards/{id}` | → 204 |
+
+### 오늘 복습과 제출
+
+| Method | Path | 요청 → 응답 |
+|---|---|---|
+| GET | `/api/today` | → `TodayDto` (진행 중 코스 전부) |
+| GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽) |
+| POST | `/api/cards/{id}/submissions` | `SubmitRequest` → 201 `SubmitResultDto` (`answer`는 출제 방향에 따른 추천 답안) |
+| GET | `/api/cards/{id}/submissions?before={id}&limit=10` | → `SubmissionPageDto`. 최신순. `nextBefore`가 null이면 끝이다 |
+| PUT | `/api/submissions/{id}/grade` | `GradeRequest` → `SubmissionDto`. 채점을 매기거나 바꾼다. `grade`는 `Again`, `Hard`, `Good`, `Easy` |
+
+- `TodayCourseDto.Done`/`Total`은 7차 세트만 센다. 보강은 `ReinforceDone`/`ReinforceTotal`/`ReinforceBacklog`로 따로 준다.
+- `TodayCourseDto.Cards`는 7차 카드 다음에 보강 카드(`reinforce: true`, `slotLabel: "보강"`)가 온다.
+
+### CSV
+
+| Method | Path | 요청 → 응답 |
+|---|---|---|
+| GET | `/api/courses/{id}/export` | → `text/csv` 파일 |
+| POST | `/api/courses/{id}/import?mode=append\|replace` | 본문 `text/csv` → `ImportResultDto` |
+| GET | `/api/export?courseIds=1,2` | → `text/csv` (`course` 열 포함). `courseIds`가 없으면 전부 |
+| POST | `/api/import?mode=append\|replace` | 본문 `text/csv` (`course` 열 필수) → `ImportResultDto` |
+
+오류는 `ProblemDetails`(400/404)로 돌려준다. CSV 오류는 `ImportResultDto.Errors`에 담아 400으로 돌려준다.
+
+## 6. 화면 (LongTerm7.Client, Blazor WebAssembly)
+
+studianreview의 영작 흐름을 따른다.
+
+- **로그인**: "Google로 로그인" 버튼. Development 환경이면 "개발용 로그인"도 보인다.
+- **오늘 (`/`)**: 맨 위에 오늘 전체 진행(모든 코스의 7차 + 보강 합계)이 있고, 그 아래 진행 중 코스마다 카드 하나.
+  - 카드에는 이름, `DAY 096`(회차가 2 이상이면 "2회차" 배지), 슬롯 칩 7개(라벨, Day, done/total), 진행률이 나온다. 영→한 코스에는 "영→한" 표시가 붙는다.
+  - "시작" 버튼은 그 코스의 남은 카드부터 시작한다. 맨 위 "다음 ▶" 버튼은 전체에서 남은 첫 카드로 간다.
+- **영작 (`/study/{courseId}`)**
+  - 안내문("아래 예문을 영어로 작성해보세요." 또는 영→한이면 "아래 문장을 한국어로 작성해보세요."), 문제, 진행도("3 / 7"), 입력창(Enter 제출, Shift+Enter 줄바꿈)이 나온다.
+  - 제출하면 "추천 답안", "제출 문장", "지난 제출 문장"이 나온다. 지난 제출 문장은 최근 10개부터 보여주고, 스크롤을 내리면 10개씩 더 불러온다.
+  - 답을 본 뒤 채점 버튼 4개(다시 1, 어려움 2, 보통 3, 쉬움 4)로 채점하면 다음 문제로 넘어간다.
+    - Enter나 →는 아직 채점하지 않았으면 보통으로 채점하고 넘어간다. 이미 채점한 카드(돌아온 카드)에서는 채점을 바꾸지 않고 넘어가기만 한다.
+    - 돌아온 카드에서는 매긴 채점이 눌린 상태로 보이고, 다른 버튼을 누르면 바뀐다.
+  - 오늘 카드 목록(칸별, 보강 포함, 완료 표시)에서 아무 카드나 바로 고를 수 있다. 다음 문제는 목록 순서를 따르므로, 앞 카드로 돌아가 차례로 다시 풀 수 있다. 다 끝나면 완료 화면을 보여준다.
+  - 문제마다 주소가 다르다: `/study/{courseId}?card={cardId}`, 완료 화면은 `?done=1`. 그래서 뒤로 가기, 앞으로 가기, 새로고침이 된다.
+    - `?card` 없이 들어오면 남은 첫 문제로 주소를 바꾼다 (history를 쌓지 않는다).
+    - 이미 답한 문제로 돌아가면 마지막 제출 문장, 추천 답안, 지난 제출 문장을 보여준다. "다시 쓰기"로 새로 쓸 수 있다.
+    - 완료 화면의 "처음부터 다시"는 목록의 첫 카드부터 차례로 다시 본다 (`&review=1`이 붙는다).
+- **코스 목록 (`/courses`)**: 추가(이름, Day 수, 출제 방향), 진행 켜기/끄기, 여러 코스 CSV 내보내기/가져오기.
+- **코스 상세 (`/courses/{id}`)**: 설정(이름, Day 수, 출제 방향, 오늘 진도), Day별로 묶은 카드 목록(추가/수정/삭제, Day 사이 옮기기), CSV 내보내기/가져오기(append/replace).
+- **카드 기록 (`/cards/{id}`)**: 카드 내용과 제출 기록 (무한 스크롤). 제출마다 채점이 표시된다.
+- **공통**
+  - 상단 막대와 로그인 화면에 테마 아이콘 3개(시스템, 라이트, 다크)가 있다.
+    - 기본은 시스템 설정을 따른다. 고른 값은 이 기기의 localStorage(`lt7.theme`)에 저장한다.
+    - `js/theme.js`가 첫 화면을 그리기 전에 적용하므로 깜빡이지 않는다. 색은 `app.css`의 `light-dark()` 토큰 하나로 정의한다.
+  - 문제, 제출 문장, 추천 답안, 지난 제출 문장마다 복사 아이콘이 있다.
+    - 마우스로 눌러도 포커스를 가져가지 않는다. 그래서 복사한 뒤에도 Enter로 다음 문제로 넘어간다.
+
+## 7. 배포
+
+`docs/deploy.md`를 본다. 인프라는 아직 정하지 않았다.

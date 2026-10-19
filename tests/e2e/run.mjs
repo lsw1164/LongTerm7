@@ -1,0 +1,315 @@
+// End-to-end run against a live LongTerm7 server (Development, dev login).
+import { launch, sleep } from './cdp.mjs';
+import { mkdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const BASE = process.env.BASE ?? 'http://localhost:5153';
+const OUT = fileURLToPath(new URL('./shots/', import.meta.url));
+const SAMPLE = fileURLToPath(new URL('../../samples/sample-courses.csv', import.meta.url));
+mkdirSync(OUT, { recursive: true });
+
+const page = await launch({ width: 390, height: 844 });
+const J = JSON.stringify;
+const results = [];
+const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${detail}`); };
+const click = (sel, text) => page.eval(`(() => {
+  const els = [...document.querySelectorAll(${J(sel)})];
+  const el = ${text ? `els.find(e => e.textContent.includes(${J(text)}))` : 'els[0]'};
+  if (!el) throw new Error('no element ' + ${J(sel)} + ' ' + ${J(text ?? '')});
+  el.click(); return true; })()`);
+const bodyHas = (s) => `document.body.innerText.includes(${J(s)})`;
+// 실제 마우스 클릭 (사용자 제스처가 필요한 Clipboard API용)
+const realClick = async (sel, index = 0) => {
+  const r = await page.eval(`(() => { const el = document.querySelectorAll(${J(sel)})[${index}]; if (!el) return null;
+    el.scrollIntoView({ block: 'center' }); const b = el.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+  if (!r) throw new Error('no element ' + sel);
+  for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 });
+};
+const clipboard = () => page.eval('navigator.clipboard.readText()');
+const scheme = (value) => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+const bodyBg = () => page.eval('getComputedStyle(document.body).backgroundColor');
+const LIGHT_BG = 'rgb(250, 250, 250)';
+const DARK_BG = 'rgb(14, 19, 34)';
+const api = (path, init = {}) => page.eval(`fetch(${J(path)}, ${J(init)}).then(async r => ({ status: r.status, body: await r.text() }))`);
+
+try {
+  // 1. 로그인
+  await page.send('Browser.grantPermissions', { origin: BASE, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await scheme('dark');
+  await page.goto(BASE + '/');
+  await page.waitFor(bodyHas('개발용 로그인'));
+  check('login follows system dark and shows theme toggle',
+    (await bodyBg()) === DARK_BG && await page.eval(`document.querySelectorAll('.login .theme-option').length === 3`), await bodyBg());
+  await page.shot(OUT + '01-login-dark.png');
+  await scheme('light');
+  await page.shot(OUT + '01-login.png');
+  if (process.env.E2E_EMAIL) {
+    // 기존 데이터가 있는 DB에서는 새 사용자로 돌린다
+    await page.eval(`(() => { const input = document.querySelector('form.dev input[type=email]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${J(process.env.E2E_EMAIL)});
+      input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+  }
+  await click('form.dev button[type=submit]');
+  await page.waitFor(`!document.querySelector('form.dev') && ${bodyHas('오늘')}`);
+  check('dev login shows app shell', true);
+  for (const width of [390, 360]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
+    await sleep(200);
+    const bar = await page.eval(`(() => { const t = (s) => document.querySelector(s).getBoundingClientRect().top;
+      return { sameRow: Math.abs(t('.who') - t('.brand')) < 12, overflow: document.documentElement.scrollWidth > innerWidth }; })()`);
+    check(`topbar fits on one row at ${width}px with theme toggle`, bar.sameRow && !bar.overflow, J(bar));
+  }
+  await page.shot(OUT + '02-topbar-360.png');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await page.shot(OUT + '02-home-empty.png');
+
+  // 2. 여러 코스 CSV 가져오기 (실제 file input)
+  await page.goto(BASE + '/courses');
+  await page.waitFor(bodyHas('CSV 파일 선택'));
+  const { root } = await page.send('DOM.getDocument', { depth: -1, pierce: true });
+  const { nodeId } = await page.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
+  await page.send('DOM.setFileInputFiles', { nodeId, files: [SAMPLE] });
+  await page.waitFor(`${bodyHas('기본동사 get')} && ${bodyHas('SmallTalk')}`);
+  check('multi CSV import created both courses', true, await page.eval(`document.querySelector('.import-result')?.innerText ?? ''`));
+  await page.fullShot(OUT + '03-courses-imported.png');
+
+  // 3. 진행 시작: 기본동사 get은 진도 8부터, SmallTalk은 진도 1부터
+  const courses = JSON.parse((await api('/api/courses')).body);
+  const get = courses.find((s) => s.name === '기본동사 get');
+  const talk = courses.find((s) => s.name === 'SmallTalk');
+  for (const [s, start] of [[get, 8], [talk, 1]]) {
+    await page.eval(`(() => {
+      const row = [...document.querySelectorAll('a.name')].find(a => a.textContent.trim() === ${J(s.name)}).closest('li.row');
+      [...row.querySelectorAll('button')].find(b => b.textContent.includes('진행 시작')).click(); return true; })()`);
+    await page.waitFor(`document.querySelector('input.input.num[type=number][min="1"]:not([max])')`);
+    await page.eval(`(() => {
+      const input = document.querySelector('input.input.num[type=number][min="1"]:not([max])');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${J(String(start))});
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.closest('form').querySelector('button[type=submit]').click(); return true; })()`);
+    await page.waitFor(`fetch('/api/courses/${s.id}').then(r => r.json()).then(x => x.isActive && x.progress === ${start})`);
+  }
+  check('activated courses with chosen start progress', true);
+  await page.fullShot(OUT + '04-courses-active.png');
+
+  // 4. 오늘 화면
+  await page.goto(BASE + '/');
+  await page.waitFor(`${bodyHas('기본동사 get')} && ${bodyHas('SmallTalk')}`);
+  const today = JSON.parse((await api('/api/today')).body);
+  const getToday = today.courses.find((s) => s.name === '기본동사 get');
+  check('today set for N=8 is days 8,7,6,5,2', J(getToday.slots.map((x) => x.day)) === J([8, 7, 6, 5, 2]), J(getToday.slots.map((x) => x.day)));
+  await page.fullShot(OUT + '05-today.png');
+
+  // 5. 영작
+  await page.goto(`${BASE}/study/${get.id}`);
+  await page.waitFor(`document.querySelector('textarea#writing')`);
+  await page.shot(OUT + '06-study-question.png');
+  await page.eval(`document.querySelector('textarea#writing').focus()`);
+  await page.key('Enter');
+  await page.waitFor(bodyHas('내용을 입력해 주세요.'));
+  check('empty submit is rejected inline', true);
+
+  const answers = ['I get stuck in traffic.', 'It is getting colder.', 'Did you get it?', 'How do I get to the stop?', 'I get up at seven.'];
+  let firstUrl = '';
+  for (let i = 0; i < getToday.cards.length; i++) {
+    await page.waitFor(`document.querySelector('textarea#writing') && !document.querySelector('textarea#writing').readOnly`);
+    if (i === 0) firstUrl = await page.eval('location.search');
+    if (i === 1) {
+      const url2 = await page.eval('location.search');
+      check('each question has its own URL', /card=\d+/.test(firstUrl) && /card=\d+/.test(url2) && url2 !== firstUrl, `${firstUrl} -> ${url2}`);
+      await page.eval('history.back()');
+      await page.waitFor(`location.search === ${J(firstUrl)} && document.querySelector('button.rewrite') && document.querySelector('textarea#writing').readOnly`);
+      check('back shows the previous question answered',
+        (await page.eval(`document.querySelector('textarea#writing').value`)) === answers[0] && await page.eval(`!!document.querySelector('.answer .model')`));
+      check('back shows the grade given with key 2 as pressed',
+        await page.eval(`document.querySelector('button.grade[data-grade="Hard"]')?.getAttribute('aria-pressed') === 'true'`));
+      await page.shot(OUT + '07b-back-answered.png');
+      await page.eval('history.forward()');
+      await page.waitFor(`location.search === ${J(url2)} && !document.querySelector('textarea#writing').readOnly`);
+      await page.eval('location.reload()');
+      await page.waitFor(`location.search === ${J(url2)} && document.querySelector('textarea#writing') && !document.querySelector('textarea#writing').readOnly`);
+      check('forward and reload keep the current question', true);
+    }
+    await page.eval(`document.querySelector('textarea#writing').focus()`);
+    await page.type(answers[i % answers.length]);
+    await page.key('Enter');
+    await page.waitFor(bodyHas('추천 답안'));
+    if (i === 0) {
+      await sleep(400);
+      await page.shot(OUT + '07-study-answer.png');
+      check('answer shows model answer and my submission in history', await page.eval(`${bodyHas('지난 제출 문장')} || ${bodyHas(answers[0])}`));
+      const model = await page.eval(`document.querySelector('.answer .model').textContent.trim()`);
+      await realClick('.answer .copy');
+      await page.waitFor(`document.querySelector('.answer .copy.copied')`);
+      check('copy recommended answer', (await clipboard()) === model, model);
+      await page.waitFor(`document.querySelector('.history li .copy')`);
+      await realClick('.history li .copy');
+      check('copy past submission', (await clipboard()) === answers[0]);
+      await realClick('.label-row .copy');
+      check('copy my submitted sentence', (await clipboard()) === answers[0]);
+      await realClick('.copyable .copy');
+      check('copy korean prompt', (await clipboard()) === await page.eval(`document.querySelector('h1.prompt').textContent.trim()`));
+      await sleep(1700);
+      check('copy icon returns from check mark', await page.eval(`!document.querySelector('.copy.copied')`));
+    }
+    if (i === 0) {
+      check('grade buttons appear after the answer', await page.eval(`document.querySelectorAll('.grades button.grade').length === 4`));
+      await page.key('2', 'Digit2', 50); // 어려움으로 채점하고 다음 문제
+    } else {
+      await page.key('Enter'); // 보통으로 채점하고 다음 문제 / 마치기
+    }
+    await sleep(300);
+  }
+  await page.waitFor(bodyHas('오늘 세트를 마쳤습니다'));
+  check('finishing the set shows finish screen', (await page.eval('location.search')).includes('done=1'), await page.eval('location.search'));
+  await page.shot(OUT + '08-study-finished.png');
+
+  await page.goto(BASE + '/');
+  await page.waitFor(bodyHas('기본동사 get'));
+  const after = JSON.parse((await api('/api/today')).body).courses.find((s) => s.name === '기본동사 get');
+  check('today progress is complete', after.done === after.total && after.total === 5, `${after.done}/${after.total}`);
+  const todayAll = JSON.parse((await api('/api/today')).body).courses;
+  const sum = (f) => todayAll.reduce((n, c) => n + f(c), 0);
+  const totalText = await page.eval(`document.querySelector('.today-total')?.innerText ?? ''`);
+  check('home shows overall progress for all courses', totalText.includes(`${sum((c) => c.done + c.reinforceDone)} / ${sum((c) => c.total + c.reinforceTotal)}`), totalText.replace(/\s+/g, ' '));
+  await page.fullShot(OUT + '09-today-after.png');
+
+  // 5a. 채점과 카드 목록: 첫 카드는 어려움, 나머지는 Enter로 보통
+  const grades = [];
+  for (const c of after.cards) {
+    const page1 = JSON.parse((await api(`/api/cards/${c.cardId}/submissions`)).body);
+    grades.push(page1.items[0]?.grade);
+  }
+  check('key 2 grades Hard and Enter grades Good', J(grades) === J(['Hard', 'Good', 'Good', 'Good', 'Good']), J(grades));
+  const [c0, c1, , c3] = after.cards.map((c) => c.cardId);
+  await page.goto(`${BASE}/study/${get.id}`); // 다 마친 코스: 완료 화면 → 처음부터 다시
+  await page.waitFor(`location.search.includes('done=1') && ${bodyHas('처음부터 다시')}`);
+  await page.eval(`(() => { [...document.querySelectorAll('button')].find(b => b.textContent.includes('처음부터 다시')).click(); return true; })()`);
+  await page.waitFor(`location.search.includes('card=${c0}') && document.querySelector('.answer .model')`);
+  check('restart from the finish screen opens the first card answered', true);
+  await page.goto(`${BASE}/study/${get.id}?card=${c0}`);
+  await page.waitFor(`document.querySelector('nav.jump a[data-card-id="${c0}"][aria-current="true"]') && document.querySelector('.answer .model')`);
+  await page.key('Enter'); // 이미 채점한 카드: 채점은 그대로 두고 목록의 다음 카드로
+  await page.waitFor(`location.search.includes('card=${c1}')`);
+  const kept = JSON.parse((await api(`/api/cards/${c0}/submissions`)).body).items[0].grade;
+  check('enter on a revisited card keeps its grade and goes to the next in list order', kept === 'Hard', kept);
+  await page.eval(`(() => { document.querySelector('details.jump-panel').open = true; return true; })()`);
+  await page.shot(OUT + '09c-jump-list.png');
+  await realClick(`nav.jump a[data-card-id="${c3}"]`);
+  await page.waitFor(`location.search.includes('card=${c3}') && document.querySelector('nav.jump a[data-card-id="${c3}"][aria-current="true"]')`);
+  check('jump list opens any card directly', true);
+  await page.eval('history.back()');
+  await page.waitFor(`location.search.includes('card=${c1}')`);
+  check('back returns from a jumped card', true);
+
+  // 5b. 코스 상세: 카드가 Day별로 묶여 있다 (SmallTalk: Day 1에 3장, Day 2·3에 2장)
+  await page.goto(`${BASE}/courses/${talk.id}`);
+  await page.waitFor(`${bodyHas('DAY 001')} && ${bodyHas('DAY 003')}`);
+  const dayHeads = await page.eval(`(() => { const t = document.body.innerText; return ['DAY 001', 'DAY 002', 'DAY 003', 'DAY 004'].map(d => t.includes(d)); })()`);
+  check('course detail groups cards by day', J(dayHeads) === J([true, true, true, false]), J(dayHeads));
+  check('course detail has no horizontal overflow on mobile', !(await page.eval('document.documentElement.scrollWidth > innerWidth')));
+  await page.fullShot(OUT + '09b-course-days.png');
+
+  // 6. 지난 제출 문장 무한 스크롤 (25개)
+  const cardId = after.cards[0].cardId;
+  for (let i = 1; i <= 24; i++) {
+    await api(`/api/cards/${cardId}/submissions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: J({ text: `practice ${i}` }) });
+  }
+  await page.goto(`${BASE}/cards/${cardId}`);
+  await page.waitFor(bodyHas('practice 24'));
+  const countRows = `document.querySelectorAll('.history li, .history-item, [data-submission]').length`;
+  const first = await page.eval(countRows);
+  for (let i = 0; i < 6; i++) {
+    await page.eval('window.scrollTo(0, document.documentElement.scrollHeight)');
+    await sleep(500);
+  }
+  const last = await page.eval(countRows);
+  check('history starts at 10 and grows on scroll to 25', first === 10 && last === 25, `${first} -> ${last}`);
+  check('history shows the grade badge', await page.eval(`[...document.querySelectorAll('.history li .grade-badge.hard')].some(b => b.textContent.includes('어려움'))`));
+  await page.fullShot(OUT + '10-card-history.png');
+
+  // 7. 내보내기
+  const exported = await api('/api/export');
+  check('multi export has course header', exported.status === 200 && exported.body.includes('course,day,korean,english,note'));
+
+  // 7b. 출제 방향: SmallTalk을 영→한으로 바꾸면 영어를 보여 주고 한국어 답안을 준다
+  await page.goto(`${BASE}/courses/${talk.id}`);
+  await page.waitFor(`document.querySelector('.segmented[aria-label="출제 방향"]')`);
+  await page.eval(`(() => { const d = [...document.querySelectorAll('details')].find(x => x.querySelector('summary')?.textContent.includes('코스 설정')); d.open = true; return true; })()`);
+  await page.eval(`(() => { const label = [...document.querySelectorAll('.segmented[aria-label="출제 방향"] label')].find(l => l.textContent.includes('영→한')); label.querySelector('input').click(); return true; })()`);
+  await page.eval(`(() => { [...document.querySelectorAll('button[type=submit]')].find(b => b.textContent.includes('설정 저장')).click(); return true; })()`);
+  await page.waitFor(`fetch('/api/courses/${talk.id}').then(r => r.json()).then(x => x.direction === 'EnglishToKorean')`);
+  await page.goto(`${BASE}/study/${talk.id}`);
+  await page.waitFor(`document.querySelector('h1.prompt') && document.querySelector('textarea#writing')`);
+  const talkPrompt = await page.eval(`document.querySelector('h1.prompt').textContent.trim()`);
+  check('english-to-korean course prompts english', /^[\x00-\x7F]+$/.test(talkPrompt) && await page.eval(bodyHas('한국어로')), talkPrompt);
+  await page.eval(`document.querySelector('textarea#writing').focus()`);
+  await page.type('잘 지냈어');
+  await page.key('Enter');
+  await page.waitFor(bodyHas('추천 답안'));
+  const talkAnswer = await page.eval(`document.querySelector('.answer .model').textContent.trim()`);
+  check('english-to-korean course answers korean', /[가-힣]/.test(talkAnswer), talkAnswer);
+  await page.shot(OUT + '10b-study-en-ko.png');
+
+  // 8. 데스크톱 폭
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.goto(BASE + '/');
+  await page.waitFor(bodyHas('SmallTalk'));
+  await page.shot(OUT + '11-today-desktop.png');
+  await page.goto(`${BASE}/study/${talk.id}`);
+  await page.waitFor(`document.querySelector('textarea#writing')`);
+  await page.shot(OUT + '12-study-desktop.png');
+  const overflow = await page.eval('document.documentElement.scrollWidth > window.innerWidth');
+  check('no horizontal overflow on desktop study', !overflow);
+
+  // 9. 테마: 시스템 → 라이트 고정 → 다크 고정 → 시스템
+  const pressed = () => page.eval(`[...document.querySelectorAll('.topbar .theme-option')].map(b => b.getAttribute('aria-pressed') === 'true' ? b.title : null).filter(Boolean).join()`);
+  const stored = () => page.eval(`localStorage.getItem('lt7.theme')`);
+  await page.goto(BASE + '/');
+  await page.waitFor(`document.querySelector('.topbar .theme-option')`);
+  await scheme('dark');
+  check('system mode follows OS dark', (await bodyBg()) === DARK_BG && (await pressed()) === '시스템 설정 따르기', await bodyBg());
+  await page.shot(OUT + '13-today-dark-desktop.png');
+  await scheme('light');
+  check('system mode follows OS light', (await bodyBg()) === LIGHT_BG);
+
+  await realClick('.topbar .theme-option[title="다크"]');
+  await page.waitFor(`document.documentElement.dataset.theme === 'dark'`);
+  check('dark choice overrides light OS', (await bodyBg()) === DARK_BG && (await stored()) === 'dark' && (await pressed()) === '다크');
+  await page.goto(`${BASE}/study/${talk.id}`);
+  await page.waitFor(`document.querySelector('textarea#writing')`);
+  check('dark choice survives reload', (await page.eval(`document.documentElement.dataset.theme`)) === 'dark' && (await bodyBg()) === DARK_BG
+    && (await page.eval(`document.querySelector('meta[name=theme-color]').content`)) === '#161d2f');
+  await page.eval(`document.querySelector('textarea#writing').focus()`);
+  await page.type('Nice to meet you.');
+  await page.key('Enter');
+  await page.waitFor(bodyHas('추천 답안'));
+  await sleep(400);
+  await page.shot(OUT + '14-study-answer-dark-desktop.png');
+
+  await scheme('dark');
+  await realClick('.topbar .theme-option[title="라이트"]');
+  await page.waitFor(`document.documentElement.dataset.theme === 'light'`);
+  check('light choice overrides dark OS', (await bodyBg()) === LIGHT_BG && (await stored()) === 'light');
+
+  await realClick('.topbar .theme-option[title="시스템 설정 따르기"]');
+  await page.waitFor(`!document.documentElement.hasAttribute('data-theme')`);
+  check('system choice clears saved theme and follows OS again', (await stored()) === null && (await bodyBg()) === DARK_BG);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await page.goto(`${BASE}/cards/${cardId}`);
+  await page.waitFor(bodyHas('practice 24'));
+  await sleep(300);
+  await page.shot(OUT + '15-card-history-dark-mobile.png');
+  await scheme('light');
+} catch (e) {
+  check('scenario completed without exceptions', false, e.message);
+  await page.shot(OUT + '99-failure.png').catch(() => {});
+} finally {
+  const errors = page.logs.filter((l) => /error|exception/i.test(l));
+  check('no console errors', errors.length === 0, errors.join(' | '));
+  await page.close();
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  process.exit(failed ? 1 : 0);
+}

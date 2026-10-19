@@ -1,0 +1,74 @@
+@page "/cards/{Id:long}"
+@inject ApiClient Api
+
+<PageTitle>제출 기록 - LongTerm7</PageTitle>
+
+@if (_card is not null)
+{
+    <p class="small" style="margin-bottom:12px"><a href="courses/@_card.CourseId">코스로 돌아가기</a></p>
+}
+
+<ErrorBanner Message="@_error" />
+
+@if (_card is null || _course is null)
+{
+    @if (_error is null)
+    {
+        <LoadingState />
+    }
+}
+else
+{
+    var direction = _course.Direction;
+    <div class="study">
+        <div class="study-meta">
+            <b>@Format.Day(_card.Day)</b>
+            <span class="num">@(_card.Position)번 카드</span>
+            <span class="num">제출 @(_card.SubmissionCount)회</span>
+            @if (CardSides.Reversed(direction))
+            {
+                <span class="dir-tag">@CardSides.Label(direction)</span>
+            }
+        </div>
+        <div class="copyable">
+            <h1 class="prompt" lang="@CardSides.PromptLang(direction)">@CardSides.Prompt(_card, direction)</h1>
+            <CopyButton Text="@CardSides.Prompt(_card, direction)" Label="문제" />
+        </div>
+        <div class="answer">
+            <div class="label-row">
+                <span class="label">추천 답안</span>
+                <CopyButton Text="@CardSides.Answer(_card, direction)" Label="추천 답안" />
+            </div>
+            <p class="model" lang="@CardSides.AnswerLang(direction)">@CardSides.Answer(_card, direction)</p>
+            @if (!string.IsNullOrWhiteSpace(_card.Note))
+            {
+                <p class="note">@_card.Note</p>
+            }
+        </div>
+        <SubmissionHistory CardId="Id" Title="제출 기록" EmptyText="아직 이 카드에 제출한 기록이 없습니다." />
+    </div>
+}
+
+@code {
+    [Parameter] public long Id { get; set; }
+
+    private CardDto? _card;
+    private CourseDto? _course; // 출제 방향을 보고 문제 쪽과 답 쪽을 고른다
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _card = null;
+        _course = null;
+        _error = null;
+        try
+        {
+            _card = await Api.GetCardAsync(Id);
+            _course = await Api.GetCourseAsync(_card.CourseId);
+        }
+        catch (ApiException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+}

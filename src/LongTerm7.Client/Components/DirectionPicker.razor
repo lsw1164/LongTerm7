@@ -1,0 +1,20 @@
+@* 출제 방향 고르기. 한→영은 한국어를 보고 영어로, 영→한은 영어를 보고 한국어로 쓴다. *@
+
+<div class="segmented" role="radiogroup" aria-label="출제 방향">
+    <label title="한국어를 보고 영어로 씁니다">
+        <input type="radio" name="@_group" checked="@(Value == CardDirection.KoreanToEnglish)"
+               @onchange="() => ValueChanged.InvokeAsync(CardDirection.KoreanToEnglish)" /> @CardSides.Label(CardDirection.KoreanToEnglish)
+    </label>
+    <label title="영어를 보고 한국어로 씁니다">
+        <input type="radio" name="@_group" checked="@(Value == CardDirection.EnglishToKorean)"
+               @onchange="() => ValueChanged.InvokeAsync(CardDirection.EnglishToKorean)" /> @CardSides.Label(CardDirection.EnglishToKorean)
+    </label>
+</div>
+
+@code {
+    [Parameter] public CardDirection Value { get; set; }
+
+    [Parameter] public EventCallback<CardDirection> ValueChanged { get; set; }
+
+    private readonly string _group = $"direction-{Guid.NewGuid():N}";
+}
