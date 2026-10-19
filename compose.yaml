@@ -3,6 +3,7 @@
 #   podman compose down              # 멈춤 (데이터는 pgdata 볼륨에 남는다)
 # docker compose로도 그대로 동작한다.
 # Google 로그인 값은 같은 폴더의 .env(scripts/setup-wizard.sh가 만든다)에서 읽는다.
+# 집 서버로 공개할 때는 compose.home.yaml을 겹쳐 쓴다 (scripts/home-server-wizard.sh).
 
 services:
   db:

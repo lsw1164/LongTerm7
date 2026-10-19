@@ -156,6 +156,20 @@ public sealed class GoogleOidcTests : IDisposable
         Assert.Null(_google.TokenRequest);
     }
 
+    [Fact]
+    public async Task Redirect_uri_uses_the_public_host_behind_cloudflare_tunnel()
+    {
+        // cloudflared는 공개 주소를 Host로 그대로 넘기고, Cloudflare가 X-Forwarded-Proto: https를 붙인다. 앱까지는 http다.
+        var client = _host.CreateClient(new() { BaseAddress = new Uri("http://lt7.example.com"), AllowAutoRedirect = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/auth/login?returnUrl=%2F");
+        request.Headers.Add("X-Forwarded-Proto", "https");
+
+        var challenge = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, challenge.StatusCode);
+        Assert.Equal("https://lt7.example.com/signin-oidc", QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["redirect_uri"]);
+    }
+
     /// <summary>쿠키를 기억하고 리디렉션은 따라가지 않는 HTTPS 브라우저.</summary>
     private HttpClient NewBrowser() =>
         _host.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });

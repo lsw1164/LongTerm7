@@ -15,7 +15,7 @@
 | D3 | 마지막 Day를 지나면 2회차로 순환 | 한 회차는 카드가 있는 마지막 Day까지다 (`DayCount`). Day 수(`DayCapacity`)가 아니다. Day가 100개 다 차 있으면 진도 101 = 2회차 Day 1. |
 | D4 | Course는 사용자마다 따로 가진다 | 공유 콘텐츠는 범위 밖. |
 | D5 | "복습 완료" = 제출 | 자동 채점이 없다. 제출하면 추천 답안을 보여주고 스스로 비교한다 (studianreview도 같다). |
-| D6 | 인프라는 보류 (2026-10-18 사용자 결정) | 당분간 Podman으로 서버와 Postgres를 로컬 컨테이너로 돌린다 (`compose.yaml`). 인프라가 정해지면 같은 이미지(서버가 Blazor 클라이언트와 `/api`를 같이 서빙)를 올린다. |
+| D6 | 집 서버(항상 켜 둔 Mac) + Cloudflare Tunnel (2026-10-19 사용자 결정) | `compose.yaml`의 컨테이너(서버 + Postgres)를 그 Mac에서 그대로 돌리고 `compose.home.yaml`로 cloudflared를 더한다. 공개 주소는 사용자의 Cloudflare 도메인이고, 누구나 Google 계정으로 가입할 수 있다. 처음 요구의 Cloudflare D1은 Postgres로 대신한다 (D7). 2026-10-18에는 인프라를 보류하고 로컬 Podman으로만 돌렸다. |
 | D7 | DB는 EF Core | SQLite(기본)와 Postgres를 `Database:Provider`로 고른다. 마이그레이션은 provider마다 따로 둔다. Cloudflare D1은 EF provider가 없어 범위에서 뺀다. |
 | D8 | 인증은 서버가 처리하는 Google OIDC (BFF) | 서버의 `AddOpenIdConnect` + 쿠키. 토큰은 브라우저로 가지 않는다. Data Protection 키는 DB에 둔다. 실제 Google 계정으로 확인하는 일은 미루고, 당분간 개발용 로그인으로 쓴다 (2026-10-18 사용자 결정). |
 | D9 | 출제 방향은 코스마다 사용자가 고른다 (2026-10-18 사용자 결정) | 한→영(기본)과 영→한. 카드의 `korean`, `english`는 방향과 상관없이 그대로이고, 방향은 무엇을 문제로 보여 주고 무엇을 추천 답안으로 줄지만 정한다. |
@@ -230,4 +230,4 @@ studianreview의 영작 흐름을 따른다.
 
 ## 7. 배포
 
-`docs/deploy.md`를 본다. 인프라는 아직 정하지 않았다.
+`docs/deploy.md`를 본다. 운영은 집 서버(Mac)에서 Cloudflare Tunnel로 공개한다 (D6). 설정은 `scripts/home-server-wizard.sh`가 안내한다.

@@ -1,0 +1,26 @@
+# 집 서버(항상 켜 둔 Mac)에서 Cloudflare Tunnel로 공개한다 (docs/deploy.md "집 서버 + Cloudflare Tunnel").
+# compose.yaml 위에 겹쳐 쓴다. 프로젝트 이름이 같아서 pgdata 볼륨(기존 데이터)을 그대로 쓴다.
+#   podman compose -f compose.yaml -f compose.home.yaml up -d --build
+# scripts/home-server-wizard.sh가 .env에 COMPOSE_FILE=compose.yaml:compose.home.yaml을 써 두므로
+# 그 뒤로는 'podman compose up -d'만 해도 이 파일이 같이 쓰인다.
+
+services:
+  app:
+    environment:
+      # 인터넷에 열리므로 개발용 로그인은 .env 값과 상관없이 끈다.
+      Auth__DevLogin: "false"
+      Auth__Google__ClientId: ${Auth__Google__ClientId:?scripts/setup-wizard.sh로 Google 로그인을 먼저 설정하세요}
+      Auth__Google__ClientSecret: ${Auth__Google__ClientSecret:?scripts/setup-wizard.sh로 Google 로그인을 먼저 설정하세요}
+    # 호스트에 포트를 열지 않는다. cloudflared만 compose 네트워크 안에서 app:8080으로 들어온다.
+    # 서버는 X-Forwarded-*를 믿으므로 프록시를 거치지 않는 입구를 남기지 않는다.
+    ports: !reset []
+
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:2026.9.3
+    command: tunnel --no-autoupdate run
+    environment:
+      # Cloudflare 대시보드에서 만든 터널의 토큰. 명령줄 대신 환경 변수로 넘겨서 프로세스 목록에 보이지 않게 한다.
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?scripts/home-server-wizard.sh로 터널 토큰을 먼저 넣으세요}
+    depends_on:
+      - app
+    restart: unless-stopped

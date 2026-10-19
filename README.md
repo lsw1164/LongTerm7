@@ -26,7 +26,10 @@ tests/
   LongTerm7.Server.Tests   API 통합 테스트 (WebApplicationFactory + SQLite)
   e2e                      브라우저 E2E (헤드리스 Chrome, Node)
 samples/sample-courses.csv    여러 코스 가져오기 예제
-scripts/setup-wizard.sh       Google OAuth 설정 안내 스크립트
+scripts/setup-wizard.sh       Google OAuth 설정 안내 스크립트 (로컬 개발)
+scripts/home-server-wizard.sh 집 서버(Mac) + Cloudflare Tunnel 설정 안내 스크립트
+scripts/backup-db.sh          Postgres 백업 (집 서버)
+scripts/move-user-data.sh     개발용 로그인 데이터를 Google 계정으로 옮기기
 ```
 
 ## 빠르게 써 보기 (Google 설정 없이)
@@ -49,7 +52,15 @@ podman machine start             # macOS: Podman VM이 꺼져 있으면
 podman compose up -d --build     # http://localhost:8080
 ```
 
-인프라는 보류 중이다. 그때까지는 이렇게 로컬 컨테이너로 쓰고, 배포할 곳이 정해지면 같은 이미지를 올린다. 자세한 내용은 [docs/deploy.md](docs/deploy.md)에 있다.
+127.0.0.1에만 열리고 개발용 로그인이 켜져 있다. 자세한 내용은 [docs/deploy.md](docs/deploy.md)에 있다.
+
+## 집 서버로 공개 (Mac + Cloudflare Tunnel)
+
+```bash
+./scripts/home-server-wizard.sh
+```
+
+항상 켜 둔 Mac에서 같은 컨테이너를 돌리고 Cloudflare Tunnel로 `https://<내 도메인>`에 공개한다. 공유기 포트는 열지 않는다. wizard가 터널 만들기, Google 로그인 주소 등록, 기존 데이터 옮기기, 자동 시작과 매일 백업까지 단계별로 안내한다. 자세한 내용은 [docs/deploy.md](docs/deploy.md)의 "운영" 절에 있다.
 
 ## Google 로그인 설정
 
