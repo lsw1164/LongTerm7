@@ -5,6 +5,12 @@ namespace LongTerm7.Client.Services;
 
 public sealed record DownloadResult(bool Ok, int Status, string Message);
 
+/// <summary>이 기기에 있는 영어 음성. Id는 voiceURI다.</summary>
+public sealed record SpeechVoice(string Id, string Name, string Lang);
+
+/// <summary>영어 문장 읽기 설정. 이 기기의 localStorage에 있다. Voice가 null이면 자동으로 고른다.</summary>
+public sealed record SpeechSettings(bool Supported, string? Voice, double Rate, bool AutoPlay, SpeechVoice[] Voices);
+
 /// <summary>wwwroot/js/app.js 모듈을 한 번만 불러와 쓴다.</summary>
 public sealed class BrowserInterop(IJSRuntime js, NavigationManager nav) : IAsyncDisposable
 {
@@ -28,6 +34,22 @@ public sealed class BrowserInterop(IJSRuntime js, NavigationManager nav) : IAsyn
     public async ValueTask<bool> ConfirmAsync(string message) => await (await Module).InvokeAsync<bool>("confirmAction", message);
 
     public async ValueTask<bool> CopyTextAsync(string text) => await (await Module).InvokeAsync<bool>("copyText", text);
+
+    public async ValueTask<bool> CanSpeakAsync() => await (await Module).InvokeAsync<bool>("canSpeak");
+
+    /// <summary>영어 문장을 읽는다. 앞에 읽던 것은 끊는다. 음성을 지원하지 않으면 false.</summary>
+    public async ValueTask<bool> SpeakAsync(string text) => await (await Module).InvokeAsync<bool>("speak", text);
+
+    public async ValueTask StopSpeakingAsync() => await (await Module).InvokeVoidAsync("stopSpeaking");
+
+    /// <summary>waitForVoices면 음성 목록이 늦게 채워지는 브라우저(Chrome)에서 잠깐 기다린다. 영작 화면은 목록이 필요 없다.</summary>
+    public async ValueTask<SpeechSettings> GetSpeechSettingsAsync(bool waitForVoices) =>
+        await (await Module).InvokeAsync<SpeechSettings>("speechSettings", waitForVoices);
+
+    public async ValueTask SetSpeechSettingsAsync(string? voice, double rate, bool autoPlay) =>
+        await (await Module).InvokeVoidAsync("setSpeechSettings", voice, rate, autoPlay);
+
+    public async ValueTask PrimeSpeechAsync() => await (await Module).InvokeVoidAsync("primeSpeech");
 
     // 테마는 index.html <head>에서 먼저 불러오는 js/theme.js가 관리한다.
     public async ValueTask<string> GetThemeAsync() => await js.InvokeAsync<string>("lt7Theme.get");

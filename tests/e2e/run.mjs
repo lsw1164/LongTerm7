@@ -31,11 +31,19 @@ const bodyBg = () => page.eval('getComputedStyle(document.body).backgroundColor'
 const LIGHT_BG = 'rgb(250, 250, 250)';
 const DARK_BG = 'rgb(14, 19, 34)';
 const api = (path, init = {}) => page.eval(`fetch(${J(path)}, ${J(init)}).then(async r => ({ status: r.status, body: await r.text() }))`);
+// 헤드리스 Chrome에는 소리가 없으므로 speechSynthesis.speak가 받은 문장을 window.__spoken에 모은다. 빈 문장(자동 재생 준비)은 뺀다.
+const SPEECH_STUB = `(() => {
+  window.__spoken = [];
+  if (!('speechSynthesis' in window)) return;
+  window.speechSynthesis.speak = (u) => { if (u.text.trim()) window.__spoken.push({ text: u.text, lang: u.lang }); };
+})()`;
+const spoken = () => page.eval('window.__spoken');
 
 try {
   // 1. 로그인
   await page.send('Browser.grantPermissions', { origin: BASE, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: SPEECH_STUB });
   await scheme('dark');
   await page.goto(BASE + '/');
   await page.waitFor(bodyHas('개발용 로그인'));
@@ -101,6 +109,16 @@ try {
   check('today set for N=8 is days 8,7,6,5,2', J(getToday.slots.map((x) => x.day)) === J([8, 7, 6, 5, 2]), J(getToday.slots.map((x) => x.day)));
   await page.fullShot(OUT + '05-today.png');
 
+  // 4b. 영어 음성 설정: 이 기기에만 저장하고, 자동 재생을 켠다
+  await page.goto(BASE + '/settings');
+  await page.waitFor(`document.querySelector('.speech-settings input[type=checkbox]')`);
+  await realClick('.speech-settings input[type=checkbox]');
+  await page.waitFor(`localStorage.getItem('lt7.tts.auto') === '1'`);
+  check('auto-play setting is saved on this device', true);
+  await realClick('.speech-settings .actions .btn');
+  check('settings can try the english voice', (await spoken()).at(-1)?.text.startsWith('This is how'), J(await spoken()));
+  await page.shot(OUT + '05b-settings-speech.png');
+
   // 5. 영작
   await page.goto(`${BASE}/study/${get.id}`);
   await page.waitFor(`document.querySelector('textarea#writing')`);
@@ -131,6 +149,7 @@ try {
       await page.waitFor(`location.search === ${J(url2)} && document.querySelector('textarea#writing') && !document.querySelector('textarea#writing').readOnly`);
       check('forward and reload keep the current question', true);
     }
+    if (i === 0) check('no listen button before answering in korean-to-english', await page.eval(`!document.querySelector('.speak')`));
     await page.eval(`document.querySelector('textarea#writing').focus()`);
     await page.type(answers[i % answers.length]);
     await page.key('Enter', 'Enter', i === 2 ? 229 : 13); // 셋째 카드는 조합 중에 누른 Enter (한글, 모바일 키보드)
@@ -144,6 +163,16 @@ try {
       await page.shot(OUT + '07-study-answer.png');
       check('answer shows model answer and my submission in history', await page.eval(`${bodyHas('지난 제출 문장')} || ${bodyHas(answers[0])}`));
       const model = await page.eval(`document.querySelector('.answer .model').textContent.trim()`);
+      const last = async () => (await spoken()).at(-1);
+      check('auto-play reads the english answer after submit', (await last())?.text === model && /^en/.test((await last()).lang), J(await last()));
+      const heard = (await spoken()).length;
+      await page.waitFor(`document.querySelector('.answer .tools .speak + .copy')`);
+      await realClick('.answer .speak');
+      check('listen button next to copy reads the answer', (await spoken()).length === heard + 1 && (await last()).text === model);
+      await page.key('r', 'KeyR', 82);
+      await sleep(200);
+      check('key R reads the answer again', (await spoken()).length === heard + 2 && (await last()).text === model);
+      check('key hint shows R', await page.eval(`document.querySelector('.submit-row .keys').textContent.includes('듣기')`));
       await realClick('.answer .copy');
       await page.waitFor(`document.querySelector('.answer .copy.copied')`);
       check('copy recommended answer', (await clipboard()) === model, model);
@@ -266,12 +295,17 @@ try {
   await page.waitFor(`document.querySelector('h1.prompt') && document.querySelector('textarea#writing')`);
   const talkPrompt = await page.eval(`document.querySelector('h1.prompt').textContent.trim()`);
   check('english-to-korean course prompts english', /^[\x00-\x7F]+$/.test(talkPrompt) && await page.eval(bodyHas('한국어로')), talkPrompt);
+  await page.waitFor(`document.querySelector('.copyable .speak')`);
+  await realClick('.copyable .speak');
+  check('english prompt can be heard before answering', (await spoken()).at(-1)?.text === talkPrompt, J(await spoken()));
+  const heardTalk = (await spoken()).length;
   await page.eval(`document.querySelector('textarea#writing').focus()`);
   await page.type('잘 지냈어');
   await page.key('Enter');
   await page.waitFor(bodyHas('추천 답안'));
   const talkAnswer = await page.eval(`document.querySelector('.answer .model').textContent.trim()`);
   check('english-to-korean course answers korean', /[가-힣]/.test(talkAnswer), talkAnswer);
+  check('korean answer is not read aloud', await page.eval(`!document.querySelector('.answer .speak')`) && (await spoken()).length === heardTalk);
   await page.shot(OUT + '10b-study-en-ko.png');
 
   // 8. 데스크톱 폭

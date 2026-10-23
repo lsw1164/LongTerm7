@@ -753,9 +753,9 @@ details.disclose[open] summary { margin-bottom: 12px; }
 }
 .login .dev { margin-top: 24px; padding-top: 20px; border-top: 1px dashed var(--line-strong); display: grid; gap: 10px; }
 
-/* 복사 버튼 */
+/* 복사 버튼, 듣기 버튼 */
 
-.copy {
+.copy, .speak {
     display: inline-grid;
     place-items: center;
     flex-shrink: 0;
@@ -769,13 +769,18 @@ details.disclose[open] summary { margin-bottom: 12px; }
     cursor: pointer;
 }
 
-.copy:hover { color: var(--ink); background: var(--track); }
+.copy:hover, .speak:hover { color: var(--ink); background: var(--track); }
 .copy.copied { color: var(--teal-text); }
 .copy.failed { color: var(--danger); }
 
+/* 듣기 버튼과 복사 버튼을 나란히 둔다 */
+.tools { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+
 .copyable { display: flex; align-items: flex-start; gap: 8px; }
 .copyable > :first-child { flex: 1; min-width: 0; }
-.copyable > .copy { margin-top: 8px; }
+.copyable > .copy, .copyable > .tools { margin-top: 8px; }
+
+.speak-hint { margin-top: 6px; color: var(--muted); font-size: var(--fs-xs); }
 
 .label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; margin-bottom: 2px; }
 .label-row .label { margin-bottom: 0; }

@@ -95,7 +95,13 @@
         <p class="muted small">@CardSides.Instruction(Direction)</p>
         <div class="copyable">
             <h1 class="prompt" lang="@CardSides.PromptLang(Direction)" tabindex="-1">@card.Prompt</h1>
-            <CopyButton Text="@card.Prompt" Label="문제" />
+            <span class="tools">
+                @if (CardSides.PromptLang(Direction) == "en")
+                {
+                    <SpeakButton Text="@card.Prompt" Label="문제" />
+                }
+                <CopyButton Text="@card.Prompt" Label="문제" />
+            </span>
         </div>
 
         <div class="label-row">
@@ -128,16 +134,29 @@
         else
         {
             <div class="submit-row">
-                <span class="keys"><kbd>1</kbd>–<kbd>4</kbd> 채점 고르기, 같은 키 한 번 더 또는 <kbd>Enter</kbd> @NextLabel</span>
+                <span class="keys"><kbd>1</kbd>–<kbd>4</kbd> 채점 고르기, 같은 키 한 번 더 또는 <kbd>Enter</kbd> @NextLabel@if (CanSpeak)
+                    {
+                        <text>, <kbd>R</kbd> 듣기</text>
+                    }</span>
                 <button type="button" class="btn btn-quiet rewrite" @onclick="Rewrite">다시 쓰기</button>
             </div>
 
             <div class="answer" role="status">
                 <div class="label-row">
                     <span class="label">추천 답안</span>
-                    <CopyButton Text="@_result.Answer" Label="추천 답안" />
+                    <span class="tools">
+                        @if (CardSides.AnswerLang(Direction) == "en")
+                        {
+                            <SpeakButton Text="@_result.Answer" Label="추천 답안" />
+                        }
+                        <CopyButton Text="@_result.Answer" Label="추천 답안" />
+                    </span>
                 </div>
                 <p class="model" lang="@CardSides.AnswerLang(Direction)">@_result.Answer</p>
+                @if (CanSpeak && CardSides.AnswerLang(Direction) == "en" && IsNewDay(card))
+                {
+                    <p class="speak-hint">들은 뒤 한 번 소리 내어 따라 말해 보세요 (선택).</p>
+                }
                 @if (!string.IsNullOrWhiteSpace(_result.Note))
                 {
                     <p class="note">@_result.Note</p>
@@ -196,6 +215,8 @@
     // 이번에 화면에서 제출한 결과. 뒤로 가기로 돌아오면 다시 불러오지 않고 그대로 보여 준다.
     private readonly Dictionary<long, SubmitResultDto> _answers = [];
 
+    private SpeechSettings? _speech;  // 이 기기의 음성 설정. 불러오기 전에는 null
+
     private ElementReference _textarea;
     private IJSObjectReference? _keys;
     private DotNetObjectReference<Study>? _self;
@@ -208,6 +229,18 @@
     private bool InQuestion => _course is { Cards.Count: > 0 } && !_finished && Current is not null;
     private int DoneCount => _queue.Count(c => c.DoneToday);
     private string Percent => _queue.Count == 0 ? "0" : (DoneCount * 100.0 / _queue.Count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+    private bool CanSpeak => _speech is { Supported: true };
+
+    // 듣기로 읽을 영어 문장. 한→영은 답이 열린 뒤의 추천 답안, 영→한은 문제다. 답을 쓰기 전에 영어 답을 들려주지 않는다.
+    private string? EnglishOnScreen =>
+        Current is not { } card ? null
+        : CardSides.PromptLang(Direction) == "en" ? card.Prompt
+        : _result?.Answer;
+
+    // 새로 배우는 Day(0일차 칸)의 카드. 따라 말하기 안내를 여기에만 붙인다.
+    private bool IsNewDay(StudyCardDto card) =>
+        !card.Reinforce && _course?.Slots.FirstOrDefault(s => s.Offset == 0)?.Label == card.SlotLabel;
+
     private bool HasNext => NextIndex(_index) is not null;
     private string NextLabel => HasNext ? "다음 문제" : "마치기";
 
@@ -325,6 +358,10 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            await LoadSpeechAsync();
+        }
         if (InQuestion && _keys is null && !_attaching)
         {
             await AttachKeysAsync();
@@ -399,6 +436,13 @@
         StateHasChanged();
     }
 
+    /// <summary>입력창 밖에서 R. 화면에 있는 영어 문장을 읽는다.</summary>
+    [JSInvokable]
+    public async Task OnSpeakKey()
+    {
+        if (CanSpeak && EnglishOnScreen is { } text) await SpeakAsync(text);
+    }
+
     /// <summary>답이 열린 뒤 숫자 키 1–4. 답이 열리기 전에는 입력창에 쓰는 중이라 JS가 부르지 않는다.</summary>
     [JSInvokable]
     public async Task OnGradeKey(int key)
@@ -432,17 +476,26 @@
         }
         _inputError = null;
         _submitting = true;
+        var generation = _generation;
         StateHasChanged(); // JS에서 불렀을 때도 바로 입력창을 잠근다
         try
         {
-            _result = await Api.SubmitAsync(card.CardId, text);
-            _answers[card.CardId] = _result;
-            _queue[_index] = card with { DoneToday = true };
+            var result = await Api.SubmitAsync(card.CardId, text);
+            _answers[card.CardId] = result;
+            // 기다리는 사이 다른 카드로 넘어갔을 수 있으므로 _index가 아니라 낸 카드의 자리를 고친다
+            var slot = _queue.FindIndex(c => c.CardId == card.CardId);
+            if (slot >= 0) _queue[slot] = _queue[slot] with { DoneToday = true };
+            if (_disposed || generation != _generation) return; // 그 사이 다른 카드로 넘어갔거나 화면을 떠났다
+            _result = result;
             _historyToken++;
+            if (_speech is { Supported: true, AutoPlay: true } && CardSides.AnswerLang(Direction) == "en")
+            {
+                await SpeakAsync(result.Answer);
+            }
         }
         catch (ApiException ex)
         {
-            _inputError = ex.Message;
+            if (generation == _generation) _inputError = ex.Message;
         }
         finally
         {
@@ -525,6 +578,7 @@
 
     private void ResetQuestion()
     {
+        _ = StopSpeakingAsync(); // 다른 카드로 넘어가거나 다시 쓰면 읽던 문장을 끊는다
         _draft = "";
         _result = null;
         _pick = CardGrades.Default;
@@ -548,9 +602,49 @@
         }
     }
 
+    /// <summary>음성 설정을 읽는다. 자동 재생을 켠 기기면 첫 입력 때 소리를 낼 수 있게 준비해 둔다 (iOS Safari).</summary>
+    private async Task LoadSpeechAsync()
+    {
+        try
+        {
+            _speech = await Browser.GetSpeechSettingsAsync(waitForVoices: false);
+            if (_speech is { Supported: true, AutoPlay: true }) await Browser.PrimeSpeechAsync();
+        }
+        catch (JSException)
+        {
+            return;
+        }
+        StateHasChanged();
+    }
+
+    // 소리는 덤이라 못 내도 영작은 이어 간다
+    private async Task SpeakAsync(string text)
+    {
+        try
+        {
+            await Browser.SpeakAsync(text);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private async Task StopSpeakingAsync()
+    {
+        if (!CanSpeak) return;
+        try
+        {
+            await Browser.StopSpeakingAsync();
+        }
+        catch (JSException)
+        {
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        await StopSpeakingAsync();
         await DetachKeysAsync();
         _self?.Dispose();
     }

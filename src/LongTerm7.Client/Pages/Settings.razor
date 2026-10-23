@@ -56,6 +56,59 @@
     </div>
 </form>
 
+<section class="card speech-settings" aria-labelledby="speech-title">
+    <h2 id="speech-title" class="small" style="margin-bottom:6px">영어 음성</h2>
+    <p class="hint" style="margin-bottom:16px">
+        영작 화면에서 스피커 버튼이나 R 키로 영어 문장을 들을 수 있습니다. 한→영 코스는 답을 낸 뒤에만 들립니다.
+        이 기기에만 저장되고, 바꾸면 바로 적용됩니다.
+    </p>
+    @if (_speech is null)
+    {
+        <LoadingState />
+    }
+    else if (!_speech.Supported)
+    {
+        <p class="hint">이 브라우저는 음성 읽기를 지원하지 않습니다.</p>
+    }
+    else
+    {
+        <div class="form-grid">
+            <label class="field wide">
+                <span>음성</span>
+                <select class="input" value="@(_speech.Voice ?? "")" @onchange="SetVoiceAsync">
+                    <option value="">자동 (이 기기의 기본 영어 음성)</option>
+                    @if (_speech.Voice is { } saved && _speech.Voices.All(v => v.Id != saved))
+                    {
+                        <option value="@saved">고른 음성 (지금 이 기기에서 찾지 못함)</option>
+                    }
+                    @foreach (var voice in _speech.Voices)
+                    {
+                        <option value="@voice.Id">@voice.Name (@voice.Lang)</option>
+                    }
+                </select>
+            </label>
+            <label class="field">
+                <span>속도</span>
+                <select class="input" value="@(_speech.Rate < 1 ? "slow" : "normal")" @onchange="SetRateAsync">
+                    <option value="normal">보통</option>
+                    <option value="slow">느리게</option>
+                </select>
+            </label>
+        </div>
+        @if (_speech.Voices.Length == 0)
+        {
+            <p class="hint" style="margin-top:10px">이 기기에서 영어 음성을 찾지 못했습니다. 브라우저가 고른 음성으로 읽습니다.</p>
+        }
+        <label class="check" style="margin-top:14px">
+            <input type="checkbox" checked="@_speech.AutoPlay" @onchange="SetAutoPlayAsync" />
+            답을 내면 영어 추천 답안을 바로 읽기
+        </label>
+        <div class="actions" style="margin-top:14px">
+            <button type="button" class="btn" @onclick="TrySpeakAsync">들어 보기</button>
+        </div>
+    }
+</section>
+
 @code {
     private static readonly string[] Suggestions = ["Asia/Seoul", "Asia/Tokyo", "America/Los_Angeles", "America/New_York", "Europe/London", "UTC"];
 
@@ -65,6 +118,7 @@
     private bool _busy;
     private string? _error;
     private string? _notice;
+    private SpeechSettings? _speech;
 
     protected override void OnInitialized()
     {
@@ -82,6 +136,47 @@
         {
             _browserTimeZone = await Browser.TimeZoneAsync();
             StateHasChanged();
+        }
+        catch (JSException)
+        {
+        }
+        try
+        {
+            _speech = await Browser.GetSpeechSettingsAsync(waitForVoices: true);
+        }
+        catch (JSException)
+        {
+            _speech = new SpeechSettings(false, null, 1, false, []);
+        }
+        StateHasChanged();
+    }
+
+    private Task SetVoiceAsync(ChangeEventArgs e) =>
+        SaveSpeechAsync(_speech! with { Voice = e.Value is string { Length: > 0 } id ? id : null });
+
+    private Task SetRateAsync(ChangeEventArgs e) =>
+        SaveSpeechAsync(_speech! with { Rate = e.Value is "slow" ? 0.8 : 1 });
+
+    private Task SetAutoPlayAsync(ChangeEventArgs e) =>
+        SaveSpeechAsync(_speech! with { AutoPlay = e.Value is true });
+
+    private async Task SaveSpeechAsync(SpeechSettings speech)
+    {
+        _speech = speech;
+        try
+        {
+            await Browser.SetSpeechSettingsAsync(speech.Voice, speech.Rate, speech.AutoPlay);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    private async Task TrySpeakAsync()
+    {
+        try
+        {
+            await Browser.SpeakAsync("This is how your English answers will sound.");
         }
         catch (JSException)
         {

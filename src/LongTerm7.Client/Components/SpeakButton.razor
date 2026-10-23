@@ -1,0 +1,50 @@
+@* 영어 문장을 이 기기의 음성으로 읽어 주는 아이콘 버튼. 음성을 지원하지 않는 브라우저에서는 그리지 않는다.
+   마우스로 눌러도 포커스를 가져가지 않는다: 들은 뒤에도 Enter가 다음 문제로 넘어가야 한다. *@
+@inject BrowserInterop Browser
+
+@if (_supported)
+{
+    <button type="button" class="speak" title="@($"{Label} 듣기")" aria-label="@($"{Label} 듣기")"
+            @onclick="SpeakAsync" @onmousedown:preventDefault>
+        @Icons.Speaker
+    </button>
+}
+
+@code {
+    [Parameter, EditorRequired] public string Text { get; set; } = "";
+
+    /// <summary>무엇을 읽는지. 화면 낭독기와 툴팁에 쓴다.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    // 브라우저는 바뀌지 않으므로 지원 여부는 한 번만 묻는다
+    private static Task<bool>? s_supported;
+    private bool _supported;
+
+    protected override void OnInitialized() => _supported = s_supported is { IsCompletedSuccessfully: true } known && known.Result;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _supported) return;
+        try
+        {
+            _supported = await (s_supported ??= Browser.CanSpeakAsync().AsTask());
+        }
+        catch (JSException)
+        {
+            return;
+        }
+        if (_supported) StateHasChanged();
+    }
+
+    private async Task SpeakAsync()
+    {
+        try
+        {
+            await Browser.SpeakAsync(Text);
+        }
+        catch (JSException)
+        {
+            // 소리를 못 내도 영작은 이어 간다
+        }
+    }
+}
