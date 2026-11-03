@@ -115,6 +115,9 @@ namespace LongTerm7.Server.Data.Migrations.Sqlite
                     b.Property<long>("CardId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("TEXT");
+
                     b.Property<long>("CourseId")
                         .HasColumnType("INTEGER");
 
@@ -142,11 +145,12 @@ namespace LongTerm7.Server.Data.Migrations.Sqlite
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
-
                     b.HasIndex("CardId", "Id");
 
                     b.HasIndex("CourseId", "StudyDate");
+
+                    b.HasIndex("UserId", "ClientId")
+                        .IsUnique();
 
                     b.ToTable("Submissions");
                 });

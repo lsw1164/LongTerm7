@@ -51,7 +51,7 @@ public abstract class AppDbContext(DbContextOptions options) : DbContext(options
             e.HasOne(s => s.Card).WithMany(c => c.Submissions).HasForeignKey(s => s.CardId).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(s => new { s.CardId, s.Id });
             e.HasIndex(s => new { s.CourseId, s.StudyDate });
-            e.HasIndex(s => s.UserId);
+            e.HasIndex(s => new { s.UserId, s.ClientId }).IsUnique();
             e.Property(s => s.Text).HasMaxLength(2000);
             e.Property(s => s.StudyDate).HasMaxLength(10);
         });

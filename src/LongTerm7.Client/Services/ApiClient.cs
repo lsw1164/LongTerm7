@@ -95,11 +95,8 @@ public sealed class ApiClient(HttpClient http, CookieAuthStateProvider auth)
 
     public Task<TodayCourseDto> GetCourseTodayAsync(long courseId) => GetAsync<TodayCourseDto>($"api/courses/{courseId}/today");
 
-    public Task<SubmitResultDto> SubmitAsync(long cardId, string text) =>
-        SendAsync<SubmitResultDto>(HttpMethod.Post, $"api/cards/{cardId}/submissions", new SubmitRequest(text));
-
-    public Task<SubmissionDto> GradeAsync(long submissionId, CardGrade grade) =>
-        SendAsync<SubmissionDto>(HttpMethod.Put, $"api/submissions/{submissionId}/grade", new GradeRequest(grade));
+    /// <summary>제출 하나와 그 채점을 보낸다. 같은 ClientId로 다시 보내면 채점만 바뀐다.</summary>
+    public Task<SubmissionDto> SyncAsync(SyncRequest item) => SendAsync<SubmissionDto>(HttpMethod.Post, "api/sync", item);
 
     public Task<SubmissionPageDto> GetSubmissionsAsync(long cardId, long? before, int limit = SubmissionPaging.DefaultLimit)
     {

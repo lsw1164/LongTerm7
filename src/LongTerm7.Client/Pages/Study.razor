@@ -205,7 +205,7 @@
     private bool _submitting;
     private bool _loadingAnswer;
     private bool _grading;
-    private SubmitResultDto? _result;
+    private Answered? _result;
     private CardGrade _pick = CardGrades.Default;  // 체크된 채점. 넘어갈 때 이 값으로 매긴다
     private CardGrade? _lastPress;                 // 같은 채점을 연달아 두 번 누르면 넘어간다
     private int _historyToken;
@@ -213,7 +213,10 @@
     private (long, string?, string?, string?)? _shown;
 
     // 이번에 화면에서 제출한 결과. 뒤로 가기로 돌아오면 다시 불러오지 않고 그대로 보여 준다.
-    private readonly Dictionary<long, SubmitResultDto> _answers = [];
+    private readonly Dictionary<long, Answered> _answers = [];
+
+    // 열린 답: 마지막 제출과 추천 답안
+    private sealed record Answered(SubmissionDto Submission, string Answer, string? Note);
 
     private SpeechSettings? _speech;  // 이 기기의 음성 설정. 불러오기 전에는 null
 
@@ -330,7 +333,7 @@
             if (generation != _generation) return; // 그 사이 다른 문제로 넘어갔다
             if (latest.Items.FirstOrDefault() is { } submission)
             {
-                answered = new SubmitResultDto(submission, CardSides.Answer(detail, Direction), detail.Note);
+                answered = new Answered(submission, CardSides.Answer(detail, Direction), detail.Note);
                 _answers[card.CardId] = answered;
                 ShowAnswered(answered);
             }
@@ -349,7 +352,7 @@
         }
     }
 
-    private void ShowAnswered(SubmitResultDto answered)
+    private void ShowAnswered(Answered answered)
     {
         _result = answered;
         _draft = answered.Submission.Text;
@@ -480,7 +483,10 @@
         StateHasChanged(); // JS에서 불렀을 때도 바로 입력창을 잠근다
         try
         {
-            var result = await Api.SubmitAsync(card.CardId, text);
+            int? offset = card.Reinforce ? null : _course!.Slots.FirstOrDefault(s => s.Label == card.SlotLabel)?.Offset;
+            var submission = await Api.SyncAsync(new SyncRequest(Guid.NewGuid(), card.CardId, text, DateTimeOffset.UtcNow, offset));
+            var detail = await Api.GetCardAsync(card.CardId);
+            var result = new Answered(submission, CardSides.Answer(detail, Direction), detail.Note);
             _answers[card.CardId] = result;
             // 기다리는 사이 다른 카드로 넘어갔을 수 있으므로 _index가 아니라 낸 카드의 자리를 고친다
             var slot = _queue.FindIndex(c => c.CardId == card.CardId);
@@ -521,7 +527,8 @@
             StateHasChanged();
             try
             {
-                var graded = result with { Submission = await Api.GradeAsync(result.Submission.Id, grade) };
+                var s = result.Submission;
+                var graded = result with { Submission = await Api.SyncAsync(new SyncRequest(s.ClientId, s.CardId, s.Text, s.SubmittedAt, Grade: grade)) };
                 _answers[card.CardId] = graded;
                 if (generation != _generation) return; // 그 사이 다른 카드로 건너뛰었다
                 _result = graded;

@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace LongTerm7.Server.Services;
 
 /// <summary>진행 중인 코스의 오늘 진도와 오늘 세트, 보강 (docs/design.md §2.2–§2.5).</summary>
-public sealed class StudyService(AppDbContext db)
+public sealed class StudyService(AppDbContext db, TimeProvider time)
 {
     /// <summary>
     /// 오늘의 진도. 기준점이 지난 날이면 기준일부터 어제까지 공부한 날 수만큼 올리고, 기준점을 {진도, 오늘}로 옮겨 저장한다.
@@ -128,12 +128,51 @@ public sealed class StudyService(AppDbContext db)
         return (shown, due.Count - shown.Count);
     }
 
-    /// <summary>오늘 이 카드가 들어 있는 7차 칸의 offset. 진행 중이 아니거나 오늘 세트에 없으면 null.</summary>
-    public async Task<int?> ScheduleOffsetAsync(Course course, int cardDay, string today, CancellationToken ct)
+    /// <summary>
+    /// 동기화 한 건을 저장한다 (D13). 같은 ClientId가 이미 있으면 제출은 그대로 두고 채점만 바꾼다(채점이 왔을 때). 마지막에 온 채점이 이긴다.
+    /// 학습일은 제출 시각(기기 시계가 서버보다 빠르면 지금)으로 구한다. 기준점이 그날을 이미 지나갔는데(§2.3) 그날 그 코스에 다른 제출이 없었으면,
+    /// 그날은 공부한 날로 세지 못한 채 지나갔으므로 기준 진도를 1 올린다.
+    /// </summary>
+    public async Task<Submission> SyncAsync(User user, Card card, SyncRequest item, CancellationToken ct)
     {
-        if (await CurrentProgressAsync(course, today, ct) is not { } n) return null;
-        var dayCount = await db.Cards.Where(c => c.CourseId == course.Id).MaxAsync(c => (int?)c.Day, ct) ?? 0;
-        return Schedule.Slots(n, dayCount).FirstOrDefault(s => s.Day == cardDay)?.Offset;
+        var existing = await db.Submissions.SingleOrDefaultAsync(s => s.UserId == user.Id && s.ClientId == item.ClientId, ct);
+        if (existing is not null)
+        {
+            if (item.Grade is { } grade && existing.Grade != grade)
+            {
+                existing.Grade = grade;
+                await db.SaveChangesAsync(ct);
+            }
+            return existing;
+        }
+
+        // 기기 시계가 빠르면 아직 오지 않은 학습일에 저장되므로 지금으로 당긴다
+        var now = time.GetUtcNow();
+        var submittedAt = item.SubmittedAt > now ? now : item.SubmittedAt;
+        var studyDate = StudyClock.StudyDate(submittedAt, user.TimeZone, user.RolloverHour);
+        var course = await db.Courses.SingleAsync(c => c.Id == card.CourseId, ct);
+        if (course is { IsActive: true, AnchorDate: { } anchorDate, AnchorProgress: { } anchorProgress }
+            && string.CompareOrdinal(studyDate, anchorDate) < 0
+            && !await db.Submissions.AnyAsync(s => s.CourseId == course.Id && s.StudyDate == studyDate, ct))
+        {
+            course.AnchorProgress = anchorProgress + 1;
+        }
+
+        var submission = new Submission
+        {
+            ClientId = item.ClientId,
+            UserId = user.Id,
+            CardId = card.Id,
+            CourseId = card.CourseId,
+            Text = item.Text.Trim(),
+            SubmittedAt = submittedAt.UtcDateTime,
+            StudyDate = studyDate,
+            ScheduleOffset = item.ScheduleOffset,
+            Grade = item.Grade,
+        };
+        db.Submissions.Add(submission);
+        await db.SaveChangesAsync(ct);
+        return submission;
     }
 
     /// <summary>출제 방향에 따라 문제로 보여 줄 쪽.</summary>

@@ -73,7 +73,7 @@ public sealed class CsvTests : IDisposable
         var course = await client.CreateCourse("Day별 교체");
         await client.SeedCards(course.Id, 4, cardsPerDay: 2); // Day 1: 한글 1, 2 / Day 2: 한글 3, 4
         var before = await client.GetOk<List<CardDto>>($"/api/courses/{course.Id}/cards");
-        await client.PostAsJsonAsync($"/api/cards/{before[3].Id}/submissions", new SubmitRequest("kept"));
+        await client.Sync(_app.SyncItem(before[3].Id, "kept"));
 
         var result = await Import(client, $"/api/courses/{course.Id}/import?mode=replace",
             "day,korean,english\n2,고친 셋,Three\n2,고친 넷,Four\n2,새 다섯,Five\n");
@@ -92,7 +92,7 @@ public sealed class CsvTests : IDisposable
         var course = await client.CreateCourse("교체");
         await client.SeedCards(course.Id, 3);
         var before = await client.GetOk<List<CardDto>>($"/api/courses/{course.Id}/cards");
-        await client.PostAsJsonAsync($"/api/cards/{before[1].Id}/submissions", new SubmitRequest("kept"));
+        await client.Sync(_app.SyncItem(before[1].Id, "kept"));
 
         var result = await Import(client, $"/api/courses/{course.Id}/import?mode=replace", "korean,english\n한글 1,English 1\n고친 둘,Fixed two\n");
         Assert.Equal((0, 1, 1), (result.Inserted, result.Updated, result.Deleted));

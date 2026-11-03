@@ -117,7 +117,7 @@ public sealed class AuthTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/courses/{course.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/cards/{cards[0].Id}/submissions")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,
-            (await bob.PostAsJsonAsync($"/api/cards/{cards[0].Id}/submissions", new SubmitRequest("hi"))).StatusCode);
+            (await bob.PostAsJsonAsync("/api/sync", _app.SyncItem(cards[0].Id, "hi"))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/courses/{course.Id}/export")).StatusCode);
     }
 }

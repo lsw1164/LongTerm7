@@ -1,3 +1,4 @@
+using LongTerm7.Domain;
 using LongTerm7.Server.Data;
 using LongTerm7.Server.Services;
 using LongTerm7.Shared;
@@ -28,41 +29,14 @@ public static class StudyEndpoints
             return Results.Ok(await study.TodayAsync(course, users.Today(user), ct));
         });
 
-        api.MapPost("/cards/{id:long}/submissions", async (long id, SubmitRequest request, HttpContext http, AppDbContext db, CourseService courses, StudyService study, UserService users, TimeProvider time, CancellationToken ct) =>
+        // 동기화 한 건: 제출 하나와 그 채점 (D13). 기기에 쌓였다가 늦게 올 수 있다.
+        api.MapPost("/sync", async (SyncRequest item, HttpContext http, CourseService courses, StudyService study, CancellationToken ct) =>
         {
+            if (Invalid(item) is { } problem) return problem;
             var user = http.AppUser();
-            var card = await courses.OwnedCards(user.Id).Include(c => c.Course).SingleOrDefaultAsync(c => c.Id == id, ct);
+            var card = await courses.OwnedCards(user.Id).SingleOrDefaultAsync(c => c.Id == item.CardId, ct);
             if (card is null) return Problems.NotFound("카드");
-            var text = request.Text?.Trim() ?? "";
-            if (text.Length == 0) return Problems.BadRequest("내용을 입력해 주세요.");
-            if (text.Length > CourseService.MaxTextLength) return Problems.BadRequest($"{CourseService.MaxTextLength}자를 넘을 수 없습니다.");
-
-            var today = users.Today(user);
-            var submission = new Submission
-            {
-                UserId = user.Id,
-                CardId = card.Id,
-                CourseId = card.CourseId,
-                Text = text,
-                SubmittedAt = time.GetUtcNow().UtcDateTime,
-                StudyDate = today,
-                ScheduleOffset = await study.ScheduleOffsetAsync(card.Course!, card.Day, today, ct),
-            };
-            db.Submissions.Add(submission);
-            await db.SaveChangesAsync(ct);
-            return Results.Created($"/api/cards/{card.Id}/submissions", new SubmitResultDto(ToDto(submission), StudyService.AnswerOf(card, card.Course!.Direction), card.Note));
-        });
-
-        // 추천 답안을 본 뒤 매기는 채점. 다시 매기면 바뀐다. 보강 상태는 채점 기록에서 매번 다시 구하므로 따로 되돌릴 것이 없다.
-        api.MapPut("/submissions/{id:long}/grade", async (long id, GradeRequest request, HttpContext http, AppDbContext db, CancellationToken ct) =>
-        {
-            if (!Enum.IsDefined(request.Grade)) return Problems.BadRequest("채점은 다시, 어려움, 보통, 쉬움 가운데 하나입니다.");
-            var userId = http.AppUser().Id;
-            var submission = await db.Submissions.SingleOrDefaultAsync(s => s.Id == id && s.UserId == userId, ct);
-            if (submission is null) return Problems.NotFound("제출");
-            submission.Grade = request.Grade;
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(ToDto(submission));
+            return Results.Ok(ToDto(await study.SyncAsync(user, card, item, ct)));
         });
 
         // 최신순 커서 페이지: before보다 작은 id를 limit개. 더 있으면 nextBefore에 마지막 id를 준다.
@@ -80,5 +54,18 @@ public static class StudyEndpoints
         return api;
     }
 
-    private static SubmissionDto ToDto(Submission s) => new(s.Id, s.CardId, s.Text, s.SubmittedAt, s.StudyDate, s.Grade);
+    /// <summary>다시 보내도 저장할 수 없는 항목. 클라이언트는 4xx를 영구 실패로 보고 대기열에서 뺀다.</summary>
+    private static IResult? Invalid(SyncRequest item)
+    {
+        if (item.ClientId == Guid.Empty) return Problems.BadRequest("제출 id가 없습니다.");
+        if (item.SubmittedAt == default) return Problems.BadRequest("제출 시각이 없습니다.");
+        var text = item.Text?.Trim() ?? "";
+        if (text.Length == 0) return Problems.BadRequest("내용을 입력해 주세요.");
+        if (text.Length > CourseService.MaxTextLength) return Problems.BadRequest($"{CourseService.MaxTextLength}자를 넘을 수 없습니다.");
+        if (item.Grade is { } grade && !Enum.IsDefined(grade)) return Problems.BadRequest("채점은 다시, 어려움, 보통, 쉬움 가운데 하나입니다.");
+        if (item.ScheduleOffset is { } offset && !Schedule.Offsets.Contains(offset)) return Problems.BadRequest("7차 칸의 offset이 아닙니다.");
+        return null;
+    }
+
+    private static SubmissionDto ToDto(Submission s) => new(s.Id, s.ClientId, s.CardId, s.Text, s.SubmittedAt, s.StudyDate, s.Grade);
 }

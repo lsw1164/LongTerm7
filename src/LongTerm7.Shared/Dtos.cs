@@ -93,8 +93,6 @@ public sealed record SlotDto(string Label, int Offset, int Day, int Round, int D
 /// </summary>
 public sealed record StudyCardDto(long CardId, string SlotLabel, int Day, string Prompt, string? Note, bool DoneToday, bool Reinforce = false);
 
-public sealed record SubmitRequest(string Text);
-
 /// <summary>추천 답안을 보고 스스로 매기는 채점 (Anki와 같은 4단계). UI 이름은 다시 / 어려움 / 보통 / 쉬움.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<CardGrade>))]
 public enum CardGrade
@@ -105,14 +103,14 @@ public enum CardGrade
     Easy = 4,
 }
 
-/// <summary>제출 하나에 채점을 매기거나 바꾼다.</summary>
-public sealed record GradeRequest(CardGrade Grade);
+/// <summary>ClientId는 제출을 만든 기기가 붙인 id다. 채점을 바꿀 때 이 id로 다시 보낸다. Grade는 아직 채점하지 않았으면 null이다.</summary>
+public sealed record SubmissionDto(long Id, Guid ClientId, long CardId, string Text, DateTime SubmittedAt, string StudyDate, CardGrade? Grade = null);
 
-/// <summary>Answer는 출제 방향에 따른 추천 답안이다 (한→영이면 english, 영→한이면 korean).</summary>
-public sealed record SubmitResultDto(SubmissionDto Submission, string Answer, string? Note);
-
-/// <summary>Grade는 아직 채점하지 않았으면 null이다.</summary>
-public sealed record SubmissionDto(long Id, long CardId, string Text, DateTime SubmittedAt, string StudyDate, CardGrade? Grade = null);
+/// <summary>
+/// 동기화 한 건: 제출 하나와 그 채점 (docs/design.md D13). 같은 ClientId를 다시 보내도 제출은 한 번만 저장되고, 채점은 마지막 값이 이긴다.
+/// 학습일은 서버가 SubmittedAt으로 구한다. ScheduleOffset은 제출한 날 그 카드가 들어 있던 7차 칸의 offset이고, 세트 밖이거나 어제 세트면 null이다.
+/// </summary>
+public sealed record SyncRequest(Guid ClientId, long CardId, string Text, DateTimeOffset SubmittedAt, int? ScheduleOffset = null, CardGrade? Grade = null);
 
 /// <summary>제출 기록 한 페이지. Items는 제출(Submission)들이다.</summary>
 public sealed record SubmissionPageDto(IReadOnlyList<SubmissionDto> Items, long? NextBefore);

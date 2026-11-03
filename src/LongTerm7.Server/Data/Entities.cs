@@ -64,6 +64,10 @@ public sealed class Card
 public sealed class Submission
 {
     public long Id { get; set; }
+
+    /// <summary>제출을 만든 기기가 붙인 id. 동기화를 다시 보내도 한 번만 저장되게 한다 (사용자마다 unique).</summary>
+    public Guid ClientId { get; set; }
+
     public long UserId { get; set; }
     public long CardId { get; set; }
     public Card? Card { get; set; }

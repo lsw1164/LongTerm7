@@ -126,6 +126,9 @@ namespace LongTerm7.Server.Data.Migrations.Postgres
                     b.Property<long>("CardId")
                         .HasColumnType("bigint");
 
+                    b.Property<Guid>("ClientId")
+                        .HasColumnType("uuid");
+
                     b.Property<long>("CourseId")
                         .HasColumnType("bigint");
 
@@ -153,11 +156,12 @@ namespace LongTerm7.Server.Data.Migrations.Postgres
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
-
                     b.HasIndex("CardId", "Id");
 
                     b.HasIndex("CourseId", "StudyDate");
+
+                    b.HasIndex("UserId", "ClientId")
+                        .IsUnique();
 
                     b.ToTable("Submissions");
                 });

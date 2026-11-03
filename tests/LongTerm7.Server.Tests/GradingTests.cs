@@ -1,6 +1,3 @@
-using System.Net;
-using System.Net.Http.Json;
-using System.Text;
 using LongTerm7.Shared;
 
 namespace LongTerm7.Server.Tests;
@@ -14,12 +11,13 @@ public sealed class GradingTests : IDisposable
 
     private static Task<TodayCourseDto> Today(HttpClient client, long courseId) => client.GetOk<TodayCourseDto>($"/api/courses/{courseId}/today");
 
-    private static async Task<SubmissionDto> SubmitAndGrade(HttpClient client, long cardId, CardGrade grade)
+    /// <summary>오늘 세트의 카드에 제출하고 채점한다. 7차 칸의 offset은 기기가 오늘 세트에서 읽어 함께 보낸다.</summary>
+    private async Task<SubmissionDto> SubmitAndGrade(HttpClient client, long courseId, long cardId, CardGrade grade)
     {
-        var response = await client.PostAsJsonAsync($"/api/cards/{cardId}/submissions", new SubmitRequest("answer"));
-        await HttpClientExtensions.EnsureStatus(response, 201);
-        var submitted = (await response.Content.ReadFromJsonAsync<SubmitResultDto>())!;
-        return await client.Send<SubmissionDto>(HttpMethod.Put, $"/api/submissions/{submitted.Submission.Id}/grade", new GradeRequest(grade));
+        var today = await Today(client, courseId);
+        var card = today.Cards.Single(c => c.CardId == cardId);
+        int? offset = card.Reinforce ? null : today.Slots.Single(s => s.Label == card.SlotLabel).Offset;
+        return await client.Sync(_app.SyncItem(cardId, "answer", grade, offset));
     }
 
     /// <summary>
@@ -44,7 +42,7 @@ public sealed class GradingTests : IDisposable
         var today = await Today(client, courseId);
         Assert.Equal("15일 후", today.Slots.Single(s => s.Day == 1).Label);
         var card = today.Cards.Single(c => c.Day == 1);
-        var graded = await SubmitAndGrade(client, card.CardId, CardGrade.Hard);
+        var graded = await SubmitAndGrade(client, courseId, card.CardId, CardGrade.Hard);
         Assert.Equal(CardGrade.Hard, graded.Grade);
         Assert.Equal(0, today.ReinforceTotal);
 
@@ -60,7 +58,7 @@ public sealed class GradingTests : IDisposable
         Assert.Equal(7, today.Total); // 7차 세트는 따로 센다
         Assert.DoesNotContain(today.Cards.Take(today.Cards.Count - 1), c => c.Reinforce);
 
-        await SubmitAndGrade(client, card.CardId, CardGrade.Good);
+        await SubmitAndGrade(client, courseId, card.CardId, CardGrade.Good);
         today = await Today(client, courseId);
         Assert.Equal((1, 1), (today.ReinforceDone, today.ReinforceTotal)); // 오늘 목록은 그대로 두고 완료로 센다
         Assert.True(today.Cards[^1].DoneToday);
@@ -76,12 +74,14 @@ public sealed class GradingTests : IDisposable
     {
         var (client, courseId) = await CourseAtLastSlotOfDayOne();
         var card = (await Today(client, courseId)).Cards.Single(c => c.Day == 1);
-        var graded = await SubmitAndGrade(client, card.CardId, CardGrade.Again);
-        var regraded = await client.Send<SubmissionDto>(HttpMethod.Put, $"/api/submissions/{graded.Id}/grade", new GradeRequest(CardGrade.Easy));
+        var graded = await SubmitAndGrade(client, courseId, card.CardId, CardGrade.Again);
+        // 지난 제출의 ClientId로 채점만 다시 보낸다
+        var regraded = await client.Sync(new SyncRequest(graded.ClientId, card.CardId, graded.Text, graded.SubmittedAt, Grade: CardGrade.Easy));
         Assert.Equal(CardGrade.Easy, regraded.Grade);
 
         var page = await client.GetOk<SubmissionPageDto>($"/api/cards/{card.CardId}/submissions");
         Assert.Equal(CardGrade.Easy, page.Items.Single().Grade);
+        Assert.Contains("\"grade\":\"Easy\"", await client.GetStringAsync($"/api/cards/{card.CardId}/submissions")); // 채점은 JSON에 이름으로 나간다
 
         _app.AdvanceDays(1);
         Assert.Equal(0, (await Today(client, courseId)).ReinforceTotal);
@@ -92,8 +92,8 @@ public sealed class GradingTests : IDisposable
     {
         var (client, courseId) = await CourseAtLastSlotOfDayOne();
         var today = await Today(client, courseId);
-        await SubmitAndGrade(client, today.Cards.Single(c => c.Day == 29).CardId, CardGrade.Again); // 0일차 칸
-        await SubmitAndGrade(client, today.Cards.Single(c => c.Day == 1).CardId, CardGrade.Good);
+        await SubmitAndGrade(client, courseId, today.Cards.Single(c => c.Day == 29).CardId, CardGrade.Again); // 0일차 칸
+        await SubmitAndGrade(client, courseId, today.Cards.Single(c => c.Day == 1).CardId, CardGrade.Good);
 
         _app.AdvanceDays(3);
         Assert.Equal(0, (await Today(client, courseId)).ReinforceTotal);
@@ -105,7 +105,7 @@ public sealed class GradingTests : IDisposable
         var (client, courseId) = await CourseAtLastSlotOfDayOne(firstDay: 25);
         foreach (var card in (await Today(client, courseId)).Cards.Where(c => c.Day == 1))
         {
-            await SubmitAndGrade(client, card.CardId, CardGrade.Again);
+            await SubmitAndGrade(client, courseId, card.CardId, CardGrade.Again);
         }
 
         _app.AdvanceDays(1);
@@ -113,30 +113,9 @@ public sealed class GradingTests : IDisposable
         Assert.Equal((0, 20, 5), (today.ReinforceDone, today.ReinforceTotal, today.ReinforceBacklog));
         var shown = today.Cards.Where(c => c.Reinforce).Select(c => c.CardId).ToList();
 
-        foreach (var id in shown.Take(3)) await SubmitAndGrade(client, id, CardGrade.Good);
+        foreach (var id in shown.Take(3)) await SubmitAndGrade(client, courseId, id, CardGrade.Good);
         today = await Today(client, courseId);
         Assert.Equal((3, 20, 5), (today.ReinforceDone, today.ReinforceTotal, today.ReinforceBacklog));
         Assert.Equal(shown, today.Cards.Where(c => c.Reinforce).Select(c => c.CardId));
-    }
-
-    [Fact]
-    public async Task Grade_endpoint_checks_owner_and_value()
-    {
-        var (alice, courseId) = await CourseAtLastSlotOfDayOne();
-        var card = (await Today(alice, courseId)).Cards[0];
-        var submitted = await alice.PostAsJsonAsync($"/api/cards/{card.CardId}/submissions", new SubmitRequest("answer"));
-        var id = (await submitted.Content.ReadFromJsonAsync<SubmitResultDto>())!.Submission.Id;
-        var url = $"/api/submissions/{id}/grade";
-
-        foreach (var body in new[] { """{"grade":"Perfect"}""", """{"grade":9}""", "{}" })
-        {
-            var bad = await alice.PutAsync(url, new StringContent(body, Encoding.UTF8, "application/json"));
-            Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
-        }
-
-        var bob = await _app.LoginAsync("bob@test.dev");
-        Assert.Equal(HttpStatusCode.NotFound, (await bob.PutAsJsonAsync(url, new GradeRequest(CardGrade.Good))).StatusCode);
-        var json = await (await alice.PutAsJsonAsync(url, new GradeRequest(CardGrade.Hard))).Content.ReadAsStringAsync();
-        Assert.Contains("\"grade\":\"Hard\"", json);
     }
 }

@@ -39,6 +39,10 @@ public sealed class AppFactory : WebApplicationFactory<Program>
 
     public void AdvanceDays(int days) => Time.Advance(TimeSpan.FromDays(days));
 
+    /// <summary>지금 이 카드에 낸 새 제출 (새 ClientId).</summary>
+    public SyncRequest SyncItem(long cardId, string text = "My answer.", CardGrade? grade = null, int? offset = null) =>
+        new(Guid.NewGuid(), cardId, text, Time.GetUtcNow(), offset, grade);
+
     protected override void Dispose(bool disposing)
     {
         base.Dispose(disposing);
@@ -77,6 +81,9 @@ public static class HttpClientExtensions
             throw new Xunit.Sdk.XunitException($"Expected {expected} but got {(int)response.StatusCode}: {body}");
         }
     }
+
+    public static Task<SubmissionDto> Sync(this HttpClient client, SyncRequest item) =>
+        client.Send<SubmissionDto>(HttpMethod.Post, "/api/sync", item);
 
     public static async Task<CourseDto> CreateCourse(this HttpClient client, string name, int dayCapacity = 100) =>
         await client.Send<CourseDto>(HttpMethod.Post, "/api/courses", new UpsertCourseRequest(name, dayCapacity), 201);

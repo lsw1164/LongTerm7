@@ -100,6 +100,28 @@ public sealed class MigrationTests : IDisposable
         Assert.Equal(3, await db.Cards.CountAsync());
     }
 
+    [Fact]
+    public async Task Submission_client_id_gives_each_existing_submission_its_own_id()
+    {
+        await using var db = Open();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(Migration(db, "_CardGrades"));
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "Users" ("Id","Subject","Email","Name","TimeZone","RolloverHour","CreatedAt") VALUES (1,'dev:a','a@test.dev','A','Asia/Seoul',4,'2026-10-01');
+            INSERT INTO "Courses" ("Id","UserId","Name","DayCapacity","Direction","IsActive","SortOrder","CreatedAt","UpdatedAt") VALUES (1,1,'c',100,0,0,1,'2026-10-01','2026-10-01');
+            INSERT INTO "Cards" ("Id","CourseId","Day","Position","Korean","English","CreatedAt","UpdatedAt") VALUES (1,1,1,1,'가','a','2026-10-01','2026-10-01');
+            INSERT INTO "Submissions" ("UserId","CardId","CourseId","Text","SubmittedAt","StudyDate") VALUES
+                (1,1,1,'one','2026-10-17','2026-10-17'),
+                (1,1,1,'two','2026-10-18','2026-10-18');
+            """);
+
+        await migrator.MigrateAsync();
+
+        var ids = await db.Submissions.OrderBy(s => s.Id).Select(s => s.ClientId).ToListAsync();
+        Assert.Equal(2, ids.Distinct().Count());
+        Assert.DoesNotContain(Guid.Empty, ids);
+    }
+
     /// <summary>DaysAsUnits 스키마(Sections, Items)에 Section 1개, Item 3개, Item 2의 제출 1개를 넣는다.</summary>
     private static Task SeedDaysAsUnitsAsync(DbContext db) =>
         db.Database.ExecuteSqlRawAsync("""

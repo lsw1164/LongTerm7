@@ -265,7 +265,8 @@ try {
   // 6. 지난 제출 문장 무한 스크롤 (25개)
   const cardId = after.cards[0].cardId;
   for (let i = 1; i <= 24; i++) {
-    await api(`/api/cards/${cardId}/submissions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: J({ text: `practice ${i}` }) });
+    await api('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: J({ clientId: crypto.randomUUID(), cardId, text: `practice ${i}`, submittedAt: new Date().toISOString() }) });
   }
   await page.goto(`${BASE}/cards/${cardId}`);
   await page.waitFor(bodyHas('practice 24'));

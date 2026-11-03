@@ -47,7 +47,8 @@
 ### 2.1 학습일 (StudyDate)
 
 - 사용자 시간대(기본 `Asia/Seoul`)에서 `RolloverHour`(기본 4)시간을 뺀 날짜. 새벽 4시 전에 한 공부는 전날로 센다.
-- 제출할 때 서버가 계산해서 `Submission.StudyDate`(`YYYY-MM-DD`)에 저장한다.
+- 서버가 제출 시각(`SubmittedAt`)으로 계산해서 `Submission.StudyDate`(`YYYY-MM-DD`)에 저장한다. 그래서 오프라인에서 낸 제출이 늦게 와도 쓴 날로 센다 (D13).
+- 기기 시계가 서버보다 빠르면 제출 시각을 서버의 지금으로 당긴다. 아직 오지 않은 학습일에 저장되지 않게 하려는 것이다.
 
 ### 2.2 오늘 세트 (Schedule)
 
@@ -80,6 +81,7 @@ DayCount = 100일 때 (review-buddy §3.1과 같다):
 - 계산이 끝나면 기준점을 `{진도, 오늘}`로 다시 저장한다. 그 뒤로는 오래된 제출을 다시 셀 필요가 없다.
 - 진행을 켜면 기준점은 `{시작 진도(기본 1), 오늘}`이다.
 - 사용자가 진도를 직접 고치면 기준점은 `{입력값, 오늘}`이다.
+- 늦게 온 제출 (D13): 학습일 d가 `AnchorDate`보다 앞서고 그날 그 코스에 다른 제출이 없으면 `AnchorProgress`를 1 올린다. 기준점을 옮길 때 그날을 세지 못하고 지나갔기 때문이다. 같은 제출을 다시 보낸 것은 세지 않는다.
 
 ### 2.4 오늘 완료
 
@@ -89,8 +91,8 @@ DayCount = 100일 때 (review-buddy §3.1과 같다):
 
 ### 2.5 채점과 보강 (Reinforcement)
 
-- 제출할 때 서버는 그 카드가 오늘 7차 세트의 어느 칸에 있는지(`ScheduleOffset`, 0..28)를 함께 저장한다. 세트 밖이면 null이다.
-- 채점은 제출마다 하나다. 나중에 바꿀 수 있다. 같은 학습일에 여러 번 채점했으면 그날의 마지막 채점만 센다.
+- 제출에는 그 카드가 그날 7차 세트의 어느 칸에 있었는지(`ScheduleOffset`, 0..28)가 함께 온다. 기기가 받아 둔 오늘 세트에서 읽어 보내고(D13), 서버는 그대로 저장한다. 세트 밖(보강)이거나 어제 세트에서 냈으면 null이다.
+- 채점은 제출마다 하나다. 같은 제출(`ClientId`)을 채점과 함께 다시 보내서 바꾼다. 마지막에 온 채점이 이긴다. 같은 학습일에 여러 번 채점했으면 그날의 마지막 채점만 센다.
 - 보강 상태는 저장하지 않는다. 카드의 채점 기록을 처음부터 따라가서 구한다 (`Reinforcement.Replay`). 그래서 채점을 바꿔도 되돌릴 것이 없다.
 - 간격(일): `[1, 3, 7, 14, 30]`.
 - 들어오기: 보강 밖의 카드가 15일 후 칸(offset 28)에서
@@ -116,7 +118,7 @@ DayCount = 100일 때 (review-buddy §3.1과 같다):
 | Users | Id, Subject (unique, `google:{sub}` 또는 개발용 `dev:{email}`), Email, Name, PictureUrl, TimeZone, RolloverHour, CreatedAt |
 | Courses | Id, UserId → Users, Name, DayCapacity, Direction (int, 0 = 한→영), IsActive, AnchorProgress?, AnchorDate?, SortOrder, CreatedAt, UpdatedAt |
 | Cards | Id, CourseId → Courses (cascade), Day, Position (Day 안 순서), Korean, English, Note?, CreatedAt, UpdatedAt. index (CourseId, Day, Position). 순서를 다시 매기는 동안 잠깐 겹칠 수 있어서 unique로 두지 않는다 |
-| Submissions | Id, UserId, CardId → Cards (cascade), CourseId, Text, SubmittedAt, StudyDate, Grade? (1 다시..4 쉬움), ScheduleOffset? (제출한 날의 7차 칸). index (CardId, Id), (CourseId, StudyDate) |
+| Submissions | Id, ClientId (기기가 만든 Guid), UserId, CardId → Cards (cascade), CourseId, Text, SubmittedAt, StudyDate, Grade? (1 다시..4 쉬움), ScheduleOffset? (제출한 날의 7차 칸). index (CardId, Id), (CourseId, StudyDate), unique (UserId, ClientId) |
 | DataProtectionKeys | EF Core Data Protection 기본 테이블 |
 
 - id는 `long`, 날짜는 `string`(YYYY-MM-DD), 시각은 UTC `DateTime`이다. Postgres로 옮겨도 그대로 쓰기 위해서다.
@@ -185,9 +187,14 @@ DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려�
 |---|---|---|
 | GET | `/api/today` | → `TodayDto` (진행 중 코스 전부) |
 | GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽) |
-| POST | `/api/cards/{id}/submissions` | `SubmitRequest` → 201 `SubmitResultDto` (`answer`는 출제 방향에 따른 추천 답안) |
+| POST | `/api/sync` | `SyncRequest` → `SubmissionDto`. 제출 하나와 그 채점 (D13). 제출과 채점은 이 경로로만 받는다 |
 | GET | `/api/cards/{id}/submissions?before={id}&limit=10` | → `SubmissionPageDto`. 최신순. `nextBefore`가 null이면 끝이다 |
-| PUT | `/api/submissions/{id}/grade` | `GradeRequest` → `SubmissionDto`. 채점을 매기거나 바꾼다. `grade`는 `Again`, `Hard`, `Good`, `Easy` |
+
+- `SyncRequest`는 `clientId`(기기가 만든 Guid), `cardId`, `text`, `submittedAt`, `scheduleOffset`(7차 칸, 없으면 null), `grade`(`Again`, `Hard`, `Good`, `Easy`, 없으면 null)다.
+  - 같은 `clientId`가 이미 있으면 제출은 그대로 두고 `grade`만 바꾼다. `grade`가 null이면 아무것도 바꾸지 않는다. 그래서 몇 번을 다시 보내도 한 번만 저장된다.
+  - 학습일은 `submittedAt`으로 구한다 (§2.1). 늦게 온 제출은 기준 진도를 고칠 수 있다 (§2.3).
+  - 카드가 없거나 남의 카드면 404, 내용이 비었거나 2000자를 넘거나 값이 틀리면 400이다. 클라이언트는 401을 뺀 4xx를 다시 보내도 안 되는 영구 실패로 본다.
+- `SubmissionDto.clientId`는 그 제출을 만든 기기가 붙인 id다. 지난 제출의 채점을 바꿀 때 이 id로 다시 보낸다.
 
 - `TodayCourseDto.Done`/`Total`은 7차 세트만 센다. 보강은 `ReinforceDone`/`ReinforceTotal`/`ReinforceBacklog`로 따로 준다.
 - `TodayCourseDto.Cards`는 7차 카드 다음에 보강 카드(`reinforce: true`, `slotLabel: "보강"`)가 온다.

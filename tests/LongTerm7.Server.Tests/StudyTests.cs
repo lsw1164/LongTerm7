@@ -21,11 +21,7 @@ public sealed class StudyTests : IDisposable
 
     private static Task<TodayCourseDto> Today(HttpClient client, long courseId) => client.GetOk<TodayCourseDto>($"/api/courses/{courseId}/today");
 
-    private static async Task Submit(HttpClient client, long cardId, string text = "My answer.")
-    {
-        var response = await client.PostAsJsonAsync($"/api/cards/{cardId}/submissions", new SubmitRequest(text));
-        await HttpClientExtensions.EnsureStatus(response, 201);
-    }
+    private Task<SubmissionDto> Submit(HttpClient client, long cardId, string text = "My answer.") => client.Sync(_app.SyncItem(cardId, text));
 
     [Fact]
     public async Task Activation_starts_at_progress_one_with_single_slot()
@@ -44,24 +40,17 @@ public sealed class StudyTests : IDisposable
     }
 
     [Fact]
-    public async Task Submitting_marks_card_done_and_returns_model_answer()
+    public async Task Submitting_marks_card_done()
     {
         var (client, course) = await ActiveCourse();
         var card = (await Today(client, course.Id)).Cards.Single();
 
-        var response = await client.PostAsJsonAsync($"/api/cards/{card.CardId}/submissions", new SubmitRequest("  I write.  "));
-        await HttpClientExtensions.EnsureStatus(response, 201);
-        var result = (await response.Content.ReadFromJsonAsync<SubmitResultDto>())!;
-        Assert.Equal("English 1", result.Answer);
-        Assert.Equal("I write.", result.Submission.Text);
-        Assert.Equal("2026-10-18", result.Submission.StudyDate);
+        var saved = await Submit(client, card.CardId, "  I write.  ");
+        Assert.Equal(("I write.", "2026-10-18"), (saved.Text, saved.StudyDate));
 
         var today = await Today(client, course.Id);
         Assert.True(today.Cards.Single().DoneToday);
         Assert.Equal((1, 1), (today.Done, today.Total));
-
-        var empty = await client.PostAsJsonAsync($"/api/cards/{card.CardId}/submissions", new SubmitRequest("   "));
-        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
     }
 
     [Fact]
@@ -161,7 +150,7 @@ public sealed class StudyTests : IDisposable
     }
 
     [Fact]
-    public async Task English_to_korean_course_prompts_english_and_answers_korean()
+    public async Task English_to_korean_course_prompts_english()
     {
         var (client, course) = await ActiveCourse(cards: 3);
         course = await client.Send<CourseDto>(HttpMethod.Put, $"/api/courses/{course.Id}",
@@ -172,10 +161,6 @@ public sealed class StudyTests : IDisposable
         Assert.Equal(CardDirection.EnglishToKorean, today.Direction);
         var card = today.Cards.Single();
         Assert.Equal("English 1", card.Prompt);
-
-        var response = await client.PostAsJsonAsync($"/api/cards/{card.CardId}/submissions", new SubmitRequest("한글 하나"));
-        await HttpClientExtensions.EnsureStatus(response, 201);
-        Assert.Equal("한글 1", (await response.Content.ReadFromJsonAsync<SubmitResultDto>())!.Answer);
 
         // 방향은 JSON에 이름으로 나간다
         var json = await client.GetStringAsync($"/api/courses/{course.Id}");
