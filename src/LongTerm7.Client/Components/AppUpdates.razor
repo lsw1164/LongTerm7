@@ -1,0 +1,27 @@
+@* 새 버전 알림 (docs/design.md D13). 쓰던 답을 지키려고, 사용자가 "새로고침"을 누를 때만 새 버전으로 바꾼다. *@
+@implements IDisposable
+@inject BrowserInterop Browser
+@inject Snackbar Snackbar
+
+@code {
+    private DotNetObjectReference<AppUpdates>? _self;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _self = DotNetObjectReference.Create(this);
+        try
+        {
+            await Browser.WatchAppUpdatesAsync(_self);
+        }
+        catch (JSException)
+        {
+        }
+    }
+
+    [JSInvokable]
+    public void OnNewVersion() =>
+        Snackbar.Show("새 버전이 있습니다. 쓰던 답을 마친 뒤 새로고침하세요.", "새로고침", async () => await Browser.ApplyAppUpdateAsync());
+
+    public void Dispose() => _self?.Dispose();
+}

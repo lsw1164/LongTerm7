@@ -10,7 +10,8 @@
     <base href="/" />
     <script src="js/theme.js"></script>
     <link rel="icon" type="image/png" href="icon-192.png" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+    <link rel="apple-touch-icon" href="icon-192.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
     <link rel="stylesheet" href="css/app.css" />
 </head>
 
@@ -28,6 +29,8 @@
         <span class="dismiss">✕</span>
     </div>
     <script src="_framework/blazor.webassembly.js"></script>
+    <!-- 오프라인 모드 (docs/design.md D13). 새 버전 알림은 js/app.js의 watchAppUpdates가 맡는다. -->
+    <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });</script>
 </body>
 
 </html>

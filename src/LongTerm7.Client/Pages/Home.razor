@@ -1,6 +1,7 @@
 @page "/"
 @inject ApiClient Api
 @inject SyncQueue Sync
+@inject OfflinePrefetch Prefetch
 
 <PageTitle>오늘 복습 - LongTerm7</PageTitle>
 
@@ -137,6 +138,7 @@ else
             var today = await Api.GetTodayAsync();
             // 받아 둔 응답에는 그 뒤에 이 기기에서 낸 제출이 없다
             _today = today with { Courses = [.. today.Courses.Select(Sync.Apply)] };
+            _ = Prefetch.RunAsync(today); // 오프라인에서도 풀 수 있게 뒤에서 미리 받아 둔다
         }
         catch (ApiException ex)
         {

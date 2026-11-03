@@ -45,6 +45,8 @@ public sealed class ApiClient(HttpClient http, CookieAuthStateProvider auth)
         }
     }
 
+    public Task<MeDto> GetMeAsync() => GetAsync<MeDto>("api/auth/me");
+
     public async Task<MeDto> UpdateSettingsAsync(UpdateSettingsRequest request)
     {
         var me = await SendAsync<MeDto>(HttpMethod.Put, "api/me/settings", request);

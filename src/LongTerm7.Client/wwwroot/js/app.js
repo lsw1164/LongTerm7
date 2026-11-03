@@ -126,6 +126,49 @@ export function watchNetwork(dotnetRef) {
   return navigator.onLine;
 }
 
+/**
+ * 새 버전 알림 (D13). 새 서비스 워커가 설치를 마치고 기다리면 OnNewVersion을 부른다.
+ * 바꾸는 것은 사용자가 고를 때(applyAppUpdate)뿐이다. 한 시간마다, 그리고 화면으로 돌아올 때 새 버전을 확인한다.
+ */
+export async function watchAppUpdates(dotnetRef) {
+  if (!('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.ready;
+  const notify = () => dotnetRef.invokeMethodAsync('OnNewVersion');
+  const track = (worker) => worker?.addEventListener('statechange', () => {
+    if (worker.state === 'installed' && navigator.serviceWorker.controller) notify();
+  });
+  if (reg.waiting && navigator.serviceWorker.controller) notify();
+  track(reg.installing);
+  reg.addEventListener('updatefound', () => track(reg.installing));
+  const check = () => reg.update().catch(() => { /* 오프라인 */ });
+  setInterval(check, 60 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+}
+
+/**
+ * 서비스 워커가 이 화면의 요청을 받을 때까지 기다린다 (처음 설치할 때는 앱 파일을 다 받은 뒤에야 맡는다).
+ * 그래야 미리 받는 응답이 캐시에 남는다. 서비스 워커가 없거나 30초 안에 맡지 않으면 false.
+ */
+export function offlineCacheReady() {
+  if (!('serviceWorker' in navigator)) return false;
+  if (navigator.serviceWorker.controller) return true;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 30000);
+    navigator.serviceWorker.addEventListener('controllerchange', () => { clearTimeout(timer); resolve(true); }, { once: true });
+  });
+}
+
+/** 기다리던 새 버전으로 바꾸고 새로고침한다. */
+export async function applyAppUpdate() {
+  const reg = await navigator.serviceWorker?.getRegistration();
+  if (!reg?.waiting) {
+    location.reload();
+    return;
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+  reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+}
+
 export function timeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 }

@@ -3,6 +3,15 @@
 
 /* 테마: 기본은 시스템 설정을 따른다(color-scheme: light dark). 사용자가 고르면 js/theme.js가
    <html data-theme="light|dark">로 고정한다. 색 토큰은 light-dark(라이트, 다크)로 한 번만 정의한다. */
+/* Pretendard는 오프라인에서도 보이도록 앱 안에 둔다 (D13). SIL Open Font License 1.1, fonts/OFL.txt */
+@font-face {
+    font-family: "Pretendard Variable";
+    font-weight: 45 920;
+    font-style: normal;
+    font-display: swap;
+    src: url("../fonts/PretendardVariable.woff2") format("woff2-variations");
+}
+
 :root {
     color-scheme: light dark;
 

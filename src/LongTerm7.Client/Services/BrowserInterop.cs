@@ -33,6 +33,15 @@ public sealed class BrowserInterop(IJSRuntime js, NavigationManager nav) : IAsyn
     public async ValueTask<bool> WatchNetworkAsync<T>(DotNetObjectReference<T> target) where T : class =>
         await (await Module).InvokeAsync<bool>("watchNetwork", target);
 
+    /// <summary>새 버전(서비스 워커)이 준비되면 target의 OnNewVersion()을 부른다.</summary>
+    public async ValueTask WatchAppUpdatesAsync<T>(DotNetObjectReference<T> target) where T : class =>
+        await (await Module).InvokeVoidAsync("watchAppUpdates", target);
+
+    /// <summary>서비스 워커가 이 화면의 요청을 맡았다 (응답이 오프라인용 캐시에 남는다).</summary>
+    public async ValueTask<bool> OfflineCacheReadyAsync() => await (await Module).InvokeAsync<bool>("offlineCacheReady");
+
+    public async ValueTask ApplyAppUpdateAsync() => await (await Module).InvokeVoidAsync("applyAppUpdate");
+
     public async ValueTask<string> TimeZoneAsync() => await (await Module).InvokeAsync<string>("timeZone");
 
     public async ValueTask<bool> ConfirmAsync(string message) => await (await Module).InvokeAsync<bool>("confirmAction", message);

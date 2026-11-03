@@ -19,5 +19,6 @@ builder.Services.AddScoped<BrowserInterop>();
 builder.Services.AddScoped<CsvExporter>();
 builder.Services.AddScoped<Snackbar>();
 builder.Services.AddScoped<SyncQueue>();
+builder.Services.AddScoped<OfflinePrefetch>();
 
 await builder.Build().RunAsync();

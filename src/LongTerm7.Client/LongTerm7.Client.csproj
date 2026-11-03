@@ -7,7 +7,14 @@
     <!-- 서버(LongTerm7.Server)가 이 클라이언트를 호스팅하면 index.html의 지문 placeholder가 치환되지 않는다.
          문서 권고대로 끄고 지문 없는 경로를 쓴다. MapStaticAssets가 두 경로를 모두 서빙한다. -->
     <OverrideHtmlAssetPlaceholders>false</OverrideHtmlAssetPlaceholders>
+    <!-- 오프라인 모드 (docs/design.md D13): publish하면 앱 파일 목록과 버전을 service-worker-assets.js로 만든다 -->
+    <ServiceWorkerAssetsManifest>service-worker-assets.js</ServiceWorkerAssetsManifest>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 개발(dotnet run)에서는 캐시하지 않는 서비스 워커를 쓰고, publish하면 service-worker.published.js로 바꾼다 -->
+    <ServiceWorker Include="wwwroot\service-worker.js" PublishedContent="wwwroot\service-worker.published.js" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Components.Authorization" Version="10.0.13" />

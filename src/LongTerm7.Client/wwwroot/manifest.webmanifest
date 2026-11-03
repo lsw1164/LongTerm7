@@ -1,0 +1,13 @@
+{
+  "name": "LongTerm7",
+  "short_name": "LongTerm7",
+  "id": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#fafafa",
+  "theme_color": "#ffffff",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon-192.png", "type": "image/png", "sizes": "192x192" }
+  ]
+}
