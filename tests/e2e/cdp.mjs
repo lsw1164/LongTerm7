@@ -35,11 +35,13 @@ export async function launch({ width = 390, height = 844 } = {}) {
       msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result);
     } else if (msg.method) listeners.forEach((l) => l(msg));
   };
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
+  // sessionId가 있으면 그 타깃(Target.attachToTarget flatten, 예: 서비스 워커)에 보낸다
+  const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const n = ++id;
     pending.set(n, { resolve, reject });
-    ws.send(JSON.stringify({ id: n, method, params }));
+    ws.send(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }));
   });
+  const workerSessions = new Map();
   const logs = [];
   listeners.push((m) => {
     if (m.method === 'Runtime.consoleAPICalled') logs.push(`${m.params.type}: ${m.params.args.map((a) => a.value ?? a.description).join(' ')}`);
@@ -84,12 +86,38 @@ export async function launch({ width = 390, height = 844 } = {}) {
         await send('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) });
       }
     },
+    /**
+     * 이 페이지와 서비스 워커의 네트워크를 끊거나 다시 잇는다. 페이지에 건 조건은 서비스 워커의 fetch에는 걸리지 않으므로
+     * 서비스 워커 타깃에도 붙어서 같은 조건을 건다. navigator.onLine과 online/offline 이벤트도 따라 바뀐다.
+     */
+    async setOffline(offline) {
+      const conditions = { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+      // 다시 이을 때는 서비스 워커를 먼저 잇는다. online 이벤트 뒤에 화면이 다시 받는 /api GET이 서비스 워커를 지나기 때문이다.
+      // (POST처럼 서비스 워커가 넘기는 요청은 페이지 쪽 조건을 따른다.)
+      const page = async () => {
+        await send('Network.enable');
+        await send('Network.emulateNetworkConditions', conditions);
+      };
+      if (offline) await page();
+      const { targetInfos } = await send('Target.getTargets');
+      for (const t of targetInfos.filter((x) => x.type === 'service_worker')) {
+        let sessionId = workerSessions.get(t.targetId);
+        if (!sessionId) {
+          sessionId = (await send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId;
+          workerSessions.set(t.targetId, sessionId);
+          await send('Network.enable', {}, sessionId);
+          await send('Runtime.runIfWaitingForDebugger', {}, sessionId);
+        }
+        await send('Network.emulateNetworkConditions', conditions, sessionId);
+      }
+      if (!offline) await page();
+    },
     async close() {
       ws.close();
       const exited = new Promise((r) => proc.once('exit', r));
       proc.kill();
       await exited;
-      rmSync(profile, { recursive: true, force: true });
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // Chrome이 서비스 워커 캐시를 늦게 쓴다
     },
   };
   return page;
