@@ -110,6 +110,19 @@ public sealed class StudyTests : IDisposable
     }
 
     [Fact]
+    public async Task Today_set_carries_its_study_day_and_each_cards_answer_and_slot_offset()
+    {
+        var (client, course) = await ActiveCourse(cards: 100);
+        await client.Send<CourseDto>(HttpMethod.Put, $"/api/courses/{course.Id}/progress", new SetProgressRequest(96));
+
+        var today = await Today(client, course.Id);
+        Assert.Equal("2026-10-18", today.Today);
+        Assert.Equal([0, 1, 2, 3, 6, 13, 28], today.Cards.Select(c => c.Offset));
+        Assert.Equal(["English 96", "English 95", "English 94", "English 93", "English 90", "English 83", "English 68"], today.Cards.Select(c => c.Answer));
+        Assert.Equal("2026-10-18", (await client.GetOk<TodayDto>("/api/today")).Courses.Single().Today);
+    }
+
+    [Fact]
     public async Task A_day_holds_several_cards_in_order()
     {
         var (client, course) = await ActiveCourse(cards: 12, cardsPerDay: 3, startProgress: 2);
@@ -150,7 +163,7 @@ public sealed class StudyTests : IDisposable
     }
 
     [Fact]
-    public async Task English_to_korean_course_prompts_english()
+    public async Task English_to_korean_course_prompts_english_and_answers_korean()
     {
         var (client, course) = await ActiveCourse(cards: 3);
         course = await client.Send<CourseDto>(HttpMethod.Put, $"/api/courses/{course.Id}",
@@ -160,7 +173,7 @@ public sealed class StudyTests : IDisposable
         var today = await Today(client, course.Id);
         Assert.Equal(CardDirection.EnglishToKorean, today.Direction);
         var card = today.Cards.Single();
-        Assert.Equal("English 1", card.Prompt);
+        Assert.Equal(("English 1", "한글 1"), (card.Prompt, card.Answer));
 
         // 방향은 JSON에 이름으로 나간다
         var json = await client.GetStringAsync($"/api/courses/{course.Id}");

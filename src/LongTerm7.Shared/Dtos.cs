@@ -62,6 +62,7 @@ public sealed record UpsertCardRequest(string Korean, string English, string? No
 public sealed record TodayDto(string Today, IReadOnlyList<TodayCourseDto> Courses);
 
 /// <summary>
+/// Today는 이 세트의 학습일(YYYY-MM-DD)이다. 기기는 지금 학습일과 비교해서 어제 세트인지 안다 (D13).
 /// Progress는 오늘의 진도, Day와 Round는 오늘 새로 배우는 Day와 회차다.
 /// Done과 Total은 7차 세트(Slots)만 센다. 보강은 ReinforceDone/ReinforceTotal로 따로 센다.
 /// ReinforceBacklog는 오늘 복습할 때가 됐지만 하루 상한(CourseDefaults.MaxReinforcePerDay)에 걸려 내일 이후로 넘어간 보강 카드 수다.
@@ -71,6 +72,7 @@ public sealed record TodayCourseDto(
     long CourseId,
     string Name,
     CardDirection Direction,
+    string Today,
     int Progress,
     int Day,
     int Round,
@@ -88,10 +90,21 @@ public sealed record SlotDto(string Label, int Offset, int Day, int Round, int D
 
 /// <summary>
 /// 영작 화면에 쓰는 카드. 슬롯 순서(0일차 → 15일 후), 그 안에서는 Day 안의 Position 순으로 온다. 그 뒤에 보강 카드가 급한 순서로 온다.
-/// Prompt는 출제 방향에 따라 korean 또는 english다. 답은 제출한 뒤 SubmitResultDto.Answer로 받는다.
+/// Prompt는 출제 방향에 따라 korean 또는 english이고, Answer는 그 반대쪽(추천 답안)이다.
+/// 추천 답안이 함께 오는 것은 오프라인에서도 풀 수 있게 하려는 것이고, 화면은 제출한 뒤에만 보여 준다 (D5, D13).
+/// Offset은 이 카드가 들어 있는 7차 칸의 offset(0..28)이고, 제출할 때 그대로 보낸다. 보강 카드는 null이다.
 /// Reinforce가 true면 7차를 마친 뒤 다시 보는 보강 카드이고, SlotLabel은 "보강"이다.
 /// </summary>
-public sealed record StudyCardDto(long CardId, string SlotLabel, int Day, string Prompt, string? Note, bool DoneToday, bool Reinforce = false);
+public sealed record StudyCardDto(
+    long CardId,
+    string SlotLabel,
+    int? Offset,
+    int Day,
+    string Prompt,
+    string Answer,
+    string? Note,
+    bool DoneToday,
+    bool Reinforce = false);
 
 /// <summary>추천 답안을 보고 스스로 매기는 채점 (Anki와 같은 4단계). UI 이름은 다시 / 어려움 / 보통 / 쉬움.</summary>
 [JsonConverter(typeof(JsonStringEnumConverter<CardGrade>))]

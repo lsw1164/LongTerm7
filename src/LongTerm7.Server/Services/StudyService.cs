@@ -63,7 +63,8 @@ public sealed class StudyService(AppDbContext db, TimeProvider time)
         {
             var dayCards = cardsByDay[slot.Day].ToList();
             slots.Add(new SlotDto(slot.Label, slot.Offset, slot.Day, slot.Round, dayCards.Count(c => doneToday.Contains(c.Id)), dayCards.Count));
-            studyCards.AddRange(dayCards.Select(c => new StudyCardDto(c.Id, slot.Label, slot.Day, PromptOf(c, course.Direction), c.Note, doneToday.Contains(c.Id))));
+            studyCards.AddRange(dayCards.Select(c => new StudyCardDto(
+                c.Id, slot.Label, slot.Offset, slot.Day, PromptOf(c, course.Direction), AnswerOf(c, course.Direction), c.Note, doneToday.Contains(c.Id))));
         }
 
         var inSet = studyCards.Select(c => c.CardId).ToHashSet();
@@ -72,7 +73,8 @@ public sealed class StudyService(AppDbContext db, TimeProvider time)
         foreach (var id in reinforce)
         {
             var c = cardById[id];
-            studyCards.Add(new StudyCardDto(c.Id, Reinforcement.Label, c.Day, PromptOf(c, course.Direction), c.Note, doneToday.Contains(c.Id), Reinforce: true));
+            studyCards.Add(new StudyCardDto(
+                c.Id, Reinforcement.Label, null, c.Day, PromptOf(c, course.Direction), AnswerOf(c, course.Direction), c.Note, doneToday.Contains(c.Id), Reinforce: true));
         }
 
         var (day, round) = Schedule.Locate(n, dayCount);
@@ -80,6 +82,7 @@ public sealed class StudyService(AppDbContext db, TimeProvider time)
             course.Id,
             course.Name,
             course.Direction,
+            today,
             n,
             day,
             round,

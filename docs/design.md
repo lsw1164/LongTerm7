@@ -186,7 +186,7 @@ DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려�
 | Method | Path | 요청 → 응답 |
 |---|---|---|
 | GET | `/api/today` | → `TodayDto` (진행 중 코스 전부) |
-| GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽) |
+| GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽, `answer`는 추천 답안) |
 | POST | `/api/sync` | `SyncRequest` → `SubmissionDto`. 제출 하나와 그 채점 (D13). 제출과 채점은 이 경로로만 받는다 |
 | GET | `/api/cards/{id}/submissions?before={id}&limit=10` | → `SubmissionPageDto`. 최신순. `nextBefore`가 null이면 끝이다 |
 
@@ -198,6 +198,9 @@ DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려�
 
 - `TodayCourseDto.Done`/`Total`은 7차 세트만 센다. 보강은 `ReinforceDone`/`ReinforceTotal`/`ReinforceBacklog`로 따로 준다.
 - `TodayCourseDto.Cards`는 7차 카드 다음에 보강 카드(`reinforce: true`, `slotLabel: "보강"`)가 온다.
+- `TodayCourseDto.Today`는 그 세트의 학습일이다. 기기는 지금 학습일과 비교해서 어제 세트인지 안다 (D13).
+- `StudyCardDto.Answer`는 추천 답안이다. 오프라인에서도 풀 수 있게 미리 오지만, 화면은 제출한 뒤에만 보여 준다 (D5).
+- `StudyCardDto.Offset`은 그 카드가 들어 있는 7차 칸의 offset이다. 제출할 때 `SyncRequest.ScheduleOffset`으로 그대로 보낸다. 보강 카드는 null이다.
 
 ### CSV
 

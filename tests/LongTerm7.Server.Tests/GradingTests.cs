@@ -14,10 +14,8 @@ public sealed class GradingTests : IDisposable
     /// <summary>오늘 세트의 카드에 제출하고 채점한다. 7차 칸의 offset은 기기가 오늘 세트에서 읽어 함께 보낸다.</summary>
     private async Task<SubmissionDto> SubmitAndGrade(HttpClient client, long courseId, long cardId, CardGrade grade)
     {
-        var today = await Today(client, courseId);
-        var card = today.Cards.Single(c => c.CardId == cardId);
-        int? offset = card.Reinforce ? null : today.Slots.Single(s => s.Label == card.SlotLabel).Offset;
-        return await client.Sync(_app.SyncItem(cardId, "answer", grade, offset));
+        var card = (await Today(client, courseId)).Cards.Single(c => c.CardId == cardId);
+        return await client.Sync(_app.SyncItem(cardId, "answer", grade, card.Offset));
     }
 
     /// <summary>
@@ -54,7 +52,7 @@ public sealed class GradingTests : IDisposable
         Assert.Equal(30, today.Progress);
         Assert.Equal((0, 1, 0), (today.ReinforceDone, today.ReinforceTotal, today.ReinforceBacklog));
         var reinforce = today.Cards[^1];
-        Assert.Equal((card.CardId, true, "보강", "첫날 1"), (reinforce.CardId, reinforce.Reinforce, reinforce.SlotLabel, reinforce.Prompt));
+        Assert.Equal((card.CardId, true, "보강", "첫날 1", "first 1", (int?)null), (reinforce.CardId, reinforce.Reinforce, reinforce.SlotLabel, reinforce.Prompt, reinforce.Answer, reinforce.Offset));
         Assert.Equal(7, today.Total); // 7차 세트는 따로 센다
         Assert.DoesNotContain(today.Cards.Take(today.Cards.Count - 1), c => c.Reinforce);
 

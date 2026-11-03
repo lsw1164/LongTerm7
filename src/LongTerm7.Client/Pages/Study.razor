@@ -328,12 +328,11 @@
         _loadingAnswer = true;
         try
         {
-            var detail = await Api.GetCardAsync(card.CardId);
-            var latest = await Api.GetSubmissionsAsync(card.CardId, before: null, limit: 1);
+            var latest = await Api.GetSubmissionsAsync(card.CardId, before: null);
             if (generation != _generation) return; // 그 사이 다른 문제로 넘어갔다
             if (latest.Items.FirstOrDefault() is { } submission)
             {
-                answered = new Answered(submission, CardSides.Answer(detail, Direction), detail.Note);
+                answered = new Answered(submission, card.Answer, card.Note);
                 _answers[card.CardId] = answered;
                 ShowAnswered(answered);
             }
@@ -483,10 +482,8 @@
         StateHasChanged(); // JS에서 불렀을 때도 바로 입력창을 잠근다
         try
         {
-            int? offset = card.Reinforce ? null : _course!.Slots.FirstOrDefault(s => s.Label == card.SlotLabel)?.Offset;
-            var submission = await Api.SyncAsync(new SyncRequest(Guid.NewGuid(), card.CardId, text, DateTimeOffset.UtcNow, offset));
-            var detail = await Api.GetCardAsync(card.CardId);
-            var result = new Answered(submission, CardSides.Answer(detail, Direction), detail.Note);
+            var submission = await Api.SyncAsync(new SyncRequest(Guid.NewGuid(), card.CardId, text, DateTimeOffset.UtcNow, card.Offset));
+            var result = new Answered(submission, card.Answer, card.Note);
             _answers[card.CardId] = result;
             // 기다리는 사이 다른 카드로 넘어갔을 수 있으므로 _index가 아니라 낸 카드의 자리를 고친다
             var slot = _queue.FindIndex(c => c.CardId == card.CardId);
