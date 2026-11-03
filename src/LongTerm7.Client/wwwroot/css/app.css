@@ -290,6 +290,88 @@ textarea.input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
 .alert button { background: none; border: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; padding: 0 2px; }
 
+/* 오프라인 모드 (D13): 상단 대기 건수, 어제 세트 안내, 보내지 못한 제출 */
+
+.who .sync-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--warn-wash);
+    color: var(--ink-soft);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.who .sync-badge b { color: var(--ink); }
+
+.notice {
+    margin: 12px 0;
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    background: var(--warn-wash);
+    color: var(--ink-soft);
+    font-size: var(--fs-sm);
+}
+
+.pending-tag {
+    display: inline-block;
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--warn-wash);
+    color: var(--ink-soft);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    line-height: 1.6;
+}
+
+/* 화면 아래 알림 */
+.snackbars {
+    position: fixed;
+    left: 50%;
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    z-index: 40;
+    display: grid;
+    gap: 8px;
+    width: min(560px, calc(100% - 32px));
+    transform: translateX(-50%);
+    pointer-events: none;
+}
+
+.snackbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 10px 10px 16px;
+    border-radius: var(--radius);
+    background: var(--ink);
+    color: var(--on-ink);
+    font-size: var(--fs-sm);
+    box-shadow: 0 6px 24px rgba(0, 0, 0, .18);
+    pointer-events: auto;
+}
+
+.snackbar > span { flex: 1; }
+.snackbar .btn-quiet { color: var(--on-ink); font-weight: 700; }
+.snackbar .btn-quiet:hover { background: transparent; color: var(--on-ink); text-decoration: underline; }
+.snackbar .close { background: none; border: 0; color: inherit; font: inherit; opacity: .7; cursor: pointer; padding: 4px 6px; }
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    padding: 16px;
+    background: rgba(5, 12, 30, .45);
+}
+
+.modal { width: min(440px, 100%); }
+.modal p { margin: 10px 0 16px; }
+.modal .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+
 .loading { color: var(--muted); font-size: var(--fs-sm); padding: 24px 0; }
 
 .loading::before {
@@ -634,6 +716,7 @@ nav.jump .mark { color: var(--teal-text); font-weight: 700; }
         z-index: 15;
     }
     .next-dock .btn { width: 100%; }
+    .snackbars { bottom: calc(84px + env(safe-area-inset-bottom)); } /* 아래에 붙은 "다음 문제" 버튼을 가리지 않는다 */
 }
 
 .finish { padding: 36px 24px; }

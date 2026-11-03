@@ -1,6 +1,7 @@
 @page "/study/{CourseId:long}"
 @implements IAsyncDisposable
 @inject ApiClient Api
+@inject SyncQueue Sync
 @inject BrowserInterop Browser
 @inject NavigationManager Nav
 
@@ -8,7 +9,8 @@
 
 @* 문제마다 주소가 다르다: ?card={cardId}, 다 마치면 ?done=1. 그래서 뒤로 가기와 새로고침이 된다.
    "다음"은 늘 오늘 카드 목록의 순서를 따른다. 카드 목록에서 아무 카드로나 건너뛸 수 있고, 이미 한 카드로 가면 답과 채점이 보인다.
-   "처음부터 다시"로 들어오면 &review=1이 붙는다. *@
+   "처음부터 다시"로 들어오면 &review=1이 붙는다.
+   제출과 채점은 대기열(SyncQueue)에 넣고 서버를 기다리지 않고 넘어간다. 동기화는 뒤에서 돈다 (D13). *@
 <div class="study">
     @if (_course is null)
     {
@@ -52,6 +54,10 @@
             <a href="">오늘 목록</a>
             <span class="num">@(_index + 1) / @_queue.Count</span>
         </div>
+        @if (_yesterdaysSet)
+        {
+            <p class="notice">오프라인이라 어제(@_course.Today) 세트입니다. 지금 내는 답은 오늘 공부로 저장됩니다.</p>
+        }
         <div class="bar" role="progressbar" aria-label="오늘 세트 진행" aria-valuemin="0" aria-valuemax="@_queue.Count" aria-valuenow="@DoneCount">
             <span style="width:@Percent%"></span>
         </div>
@@ -113,7 +119,7 @@
         </div>
         <textarea id="writing" class="writing" rows="1" lang="@CardSides.AnswerLang(Direction)" placeholder="@CardSides.Placeholder(Direction)"
                   autocomplete="off" autocapitalize="sentences" spellcheck="false"
-                  readonly="@(_result is not null || _submitting || _loadingAnswer)"
+                  readonly="@(_result is not null || _loadingAnswer)"
                   @ref="_textarea" @bind="_draft" @bind:event="oninput"></textarea>
         @if (_inputError is not null)
         {
@@ -128,7 +134,7 @@
         {
             <div class="submit-row">
                 <span class="keys"><kbd>Enter</kbd> 제출, <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈</span>
-                <button type="button" class="btn btn-primary" disabled="@_submitting" @onclick="SubmitAsync">제출</button>
+                <button type="button" class="btn btn-primary" @onclick="SubmitAsync">제출</button>
             </div>
         }
         else
@@ -169,7 +175,7 @@
                     @foreach (var grade in CardGrades.All)
                     {
                         <button type="button" class="grade @CardGrades.CssClass(grade)" data-grade="@grade"
-                                aria-pressed="@(_pick == grade ? "true" : "false")" disabled="@_grading"
+                                aria-pressed="@(_pick == grade ? "true" : "false")"
                                 @onclick="() => PressGradeAsync(grade)" @onmousedown:preventDefault>
                             @CardGrades.Label(grade) <kbd>@CardGrades.Key(grade)</kbd>
                         </button>
@@ -177,10 +183,10 @@
                 </div>
             </div>
 
-            <SubmissionHistory CardId="card.CardId" RefreshToken="_historyToken" HighlightId="_result.Submission.Id" />
+            <SubmissionHistory CardId="card.CardId" RefreshToken="_historyToken" HighlightClientId="_result.Submission.ClientId" />
 
             <div class="next-dock">
-                <button type="button" class="btn btn-primary btn-lg" disabled="@_grading" @onclick="NextOrGradeAsync">@NextLabel</button>
+                <button type="button" class="btn btn-primary btn-lg" @onclick="NextOrGradeAsync">@NextLabel</button>
             </div>
         }
     }
@@ -202,9 +208,8 @@
     private string _draft = "";
     private string? _inputError;
     private string? _error;
-    private bool _submitting;
+    private bool _yesterdaysSet;  // 오프라인인 채로 하루가 바뀌어 받아 둔 어제 세트를 푼다
     private bool _loadingAnswer;
-    private bool _grading;
     private Answered? _result;
     private CardGrade _pick = CardGrades.Default;  // 체크된 채점. 넘어갈 때 이 값으로 매긴다
     private CardGrade? _lastPress;                 // 같은 채점을 연달아 두 번 누르면 넘어간다
@@ -214,6 +219,8 @@
 
     // 이번에 화면에서 제출한 결과. 뒤로 가기로 돌아오면 다시 불러오지 않고 그대로 보여 준다.
     private readonly Dictionary<long, Answered> _answers = [];
+
+    private const int MaxTextLength = 2000; // 서버가 받는 길이. 넘으면 동기화가 영구 실패하므로 여기서 막는다
 
     // 열린 답: 마지막 제출과 추천 답안
     private sealed record Answered(SubmissionDto Submission, string Answer, string? Note);
@@ -267,8 +274,11 @@
             _index = -1;
             try
             {
-                _course = await Api.GetCourseTodayAsync(CourseId);
+                await Sync.FlushBeforeLoadAsync();
+                // 받아 둔 응답에는 그 뒤에 이 기기에서 낸 제출이 없다
+                _course = Sync.Apply(await Api.GetCourseTodayAsync(CourseId));
                 _queue = [.. _course.Cards];
+                _yesterdaysSet = Sync.DeviceToday() is { } today && string.CompareOrdinal(_course.Today, today) < 0;
             }
             catch (ApiException ex)
             {
@@ -309,7 +319,7 @@
         ResetQuestion();
     }
 
-    /// <summary>index번째 문제를 연다. 오늘 이미 한 카드면 마지막 제출과 추천 답안을 같이 보여 준다.</summary>
+    /// <summary>index번째 문제를 연다. 오늘 이미 한 카드면 마지막 제출(이 기기에 있으면 그것, 없으면 서버 기록)과 추천 답안을 같이 보여 준다.</summary>
     private async Task ShowAsync(int index)
     {
         var generation = ++_generation;
@@ -324,13 +334,18 @@
             ShowAnswered(answered);
             return;
         }
+        if (Sync.Latest(card.CardId, since: _course!.Today) is { } local)
+        {
+            ShowAnswered(_answers[card.CardId] = new Answered(local, card.Answer, card.Note));
+            return;
+        }
 
         _loadingAnswer = true;
         try
         {
             var latest = await Api.GetSubmissionsAsync(card.CardId, before: null);
             if (generation != _generation) return; // 그 사이 다른 문제로 넘어갔다
-            if (latest.Items.FirstOrDefault() is { } submission)
+            if (Sync.Apply(card.CardId, latest.Items, firstPage: true, hasMore: latest.NextBefore is not null).FirstOrDefault() is { } submission)
             {
                 answered = new Answered(submission, card.Answer, card.Note);
                 _answers[card.CardId] = answered;
@@ -457,7 +472,7 @@
     /// <summary>채점 버튼이나 숫자 키. 처음 누르면 체크만 하고, 같은 채점을 연달아 한 번 더 누르면 그 채점으로 넘어간다.</summary>
     private async Task PressGradeAsync(CardGrade grade)
     {
-        if (_result is null || _grading) return;
+        if (_result is null) return;
         if (_lastPress == grade)
         {
             await GradeAsync(grade);
@@ -467,42 +482,31 @@
         _lastPress = grade;
     }
 
+    /// <summary>제출을 대기열에 넣고 바로 답을 연다. 서버에는 뒤에서 보낸다.</summary>
     private async Task SubmitAsync()
     {
-        if (_submitting || _loadingAnswer || _result is not null || Current is not { } card) return;
+        if (_loadingAnswer || _result is not null || Current is not { } card) return;
         var text = _draft.Trim();
         if (text.Length == 0)
         {
             _inputError = "내용을 입력해 주세요.";
             return;
         }
+        if (text.Length > MaxTextLength)
+        {
+            _inputError = $"{MaxTextLength}자를 넘을 수 없습니다.";
+            return;
+        }
         _inputError = null;
-        _submitting = true;
-        var generation = _generation;
-        StateHasChanged(); // JS에서 불렀을 때도 바로 입력창을 잠근다
-        try
+        var entry = Sync.Submit(CourseId, card, text, _yesterdaysSet);
+        var result = new Answered(entry.ToDto(), card.Answer, card.Note);
+        _answers[card.CardId] = result;
+        _queue[_index] = card with { DoneToday = true };
+        _result = result;
+        _historyToken++;
+        if (_speech is { Supported: true, AutoPlay: true } && CardSides.AnswerLang(Direction) == "en")
         {
-            var submission = await Api.SyncAsync(new SyncRequest(Guid.NewGuid(), card.CardId, text, DateTimeOffset.UtcNow, card.Offset));
-            var result = new Answered(submission, card.Answer, card.Note);
-            _answers[card.CardId] = result;
-            // 기다리는 사이 다른 카드로 넘어갔을 수 있으므로 _index가 아니라 낸 카드의 자리를 고친다
-            var slot = _queue.FindIndex(c => c.CardId == card.CardId);
-            if (slot >= 0) _queue[slot] = _queue[slot] with { DoneToday = true };
-            if (_disposed || generation != _generation) return; // 그 사이 다른 카드로 넘어갔거나 화면을 떠났다
-            _result = result;
-            _historyToken++;
-            if (_speech is { Supported: true, AutoPlay: true } && CardSides.AnswerLang(Direction) == "en")
-            {
-                await SpeakAsync(result.Answer);
-            }
-        }
-        catch (ApiException ex)
-        {
-            if (generation == _generation) _inputError = ex.Message;
-        }
-        finally
-        {
-            _submitting = false;
+            await SpeakAsync(result.Answer);
         }
     }
 
@@ -512,33 +516,13 @@
     /// </summary>
     private Task NextOrGradeAsync() => GradeAsync(_pick);
 
-    /// <summary>마지막 제출에 채점을 매기고(같은 값이면 저장하지 않는다) 다음 카드로 간다.</summary>
+    /// <summary>마지막 제출에 채점을 매기고(같은 값이면 저장하지 않는다) 다음 카드로 간다. 채점도 대기열을 거친다.</summary>
     private async Task GradeAsync(CardGrade grade)
     {
-        if (_result is not { } result || _grading || Current is not { } card) return;
+        if (_result is not { } result || Current is not { } card) return;
         if (result.Submission.Grade != grade)
         {
-            var generation = _generation;
-            _grading = true;
-            _inputError = null;
-            StateHasChanged();
-            try
-            {
-                var s = result.Submission;
-                var graded = result with { Submission = await Api.SyncAsync(new SyncRequest(s.ClientId, s.CardId, s.Text, s.SubmittedAt, Grade: grade)) };
-                _answers[card.CardId] = graded;
-                if (generation != _generation) return; // 그 사이 다른 카드로 건너뛰었다
-                _result = graded;
-            }
-            catch (ApiException ex)
-            {
-                if (generation == _generation) _inputError = ex.Message;
-                return;
-            }
-            finally
-            {
-                _grading = false;
-            }
+            _result = _answers[card.CardId] = result with { Submission = Sync.Grade(CourseId, result.Submission, grade) };
         }
         await NextAsync();
     }

@@ -16,6 +16,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 기기에서 학습일을 계산한다 (StudyClock, docs/design.md D13) -->
+    <ProjectReference Include="..\LongTerm7.Domain\LongTerm7.Domain.csproj" />
     <ProjectReference Include="..\LongTerm7.Shared\LongTerm7.Shared.csproj" />
   </ItemGroup>
 

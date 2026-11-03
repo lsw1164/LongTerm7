@@ -119,6 +119,13 @@ function fileNameOf(header) {
   return plain ? plain[1].trim() : null;
 }
 
+/** 브라우저의 연결 상태가 바뀌면 OnNetwork(online)을 부른다 (오프라인 모드, SyncQueue). 지금 상태를 돌려준다. */
+export function watchNetwork(dotnetRef) {
+  addEventListener('online', () => dotnetRef.invokeMethodAsync('OnNetwork', true));
+  addEventListener('offline', () => dotnetRef.invokeMethodAsync('OnNetwork', false));
+  return navigator.onLine;
+}
+
 export function timeZone() {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
 }

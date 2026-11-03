@@ -1,0 +1,48 @@
+@* 화면 아래의 알림. 버튼이 없는 알림은 몇 초 뒤에 사라지고, 버튼이 있는 알림(새 버전)은 누르거나 닫을 때까지 남는다. *@
+@implements IDisposable
+@inject Snackbar Snackbar
+
+<div class="snackbars" role="status" aria-live="polite">
+    @foreach (var m in Snackbar.Messages)
+    {
+        <div class="snackbar" @key="m.Id">
+            <span>@m.Text</span>
+            @if (m.Action is { } action)
+            {
+                <button type="button" class="btn btn-quiet" @onclick="() => RunAsync(m, action)">@m.ActionLabel</button>
+            }
+            <button type="button" class="close" aria-label="닫기" @onclick="() => Snackbar.Dismiss(m.Id)">✕</button>
+        </div>
+    }
+</div>
+
+@code {
+    private static readonly TimeSpan ShowFor = TimeSpan.FromSeconds(6);
+    private readonly HashSet<int> _timed = [];
+
+    protected override void OnInitialized() => Snackbar.Changed += OnChanged;
+
+    private void OnChanged()
+    {
+        foreach (var m in Snackbar.Messages.Where(m => !m.Sticky && _timed.Add(m.Id)))
+        {
+            _ = DismissLaterAsync(m.Id);
+        }
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task DismissLaterAsync(int id)
+    {
+        await Task.Delay(ShowFor);
+        _timed.Remove(id);
+        Snackbar.Dismiss(id);
+    }
+
+    private async Task RunAsync(SnackbarMessage m, Func<Task> action)
+    {
+        Snackbar.Dismiss(m.Id);
+        await action();
+    }
+
+    public void Dispose() => Snackbar.Changed -= OnChanged;
+}

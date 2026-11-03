@@ -1,25 +1,35 @@
-@* 카드의 제출 기록. 최근 10개부터 보여주고, 목록 끝이 화면에 들어오면 10개씩 더 불러온다. *@
+@* 카드의 제출 기록. 최근 10개부터 보여주고, 목록 끝이 화면에 들어오면 10개씩 더 불러온다.
+   이 기기에서 낸 제출(대기열)을 겹쳐 보여 주므로 오프라인에서도 방금 낸 문장이 보인다 (D13). *@
 @implements IAsyncDisposable
 @inject ApiClient Api
+@inject SyncQueue Sync
 @inject BrowserInterop Browser
 
 <section class="history" aria-live="polite">
     <h3>@Title</h3>
     <ErrorBanner Message="@_error" />
-    @if (_items.Count == 0 && !_loading && _error is null)
+    @if (_offline)
+    {
+        <p class="muted small">오프라인이라 이 기기에 있는 기록만 보여 줍니다.</p>
+    }
+    else if (_items.Count == 0 && !_loading && _error is null)
     {
         <p class="muted small">@EmptyText</p>
     }
     <ol>
         @foreach (var s in _items)
         {
-            <li class="@(s.Id == HighlightId ? "latest" : null)">
+            <li class="@(s.ClientId == HighlightClientId ? "latest" : null)">
                 <div>
                     <div class="meta">
                         <time datetime="@s.SubmittedAt.ToString("O")">@Format.Time(s.SubmittedAt)</time>
                         @if (s.Grade is { } grade)
                         {
                             <span class="grade-badge @CardGrades.CssClass(grade)" title="채점">@CardGrades.Label(grade)</span>
+                        }
+                        @if (Sync.IsPending(s.ClientId))
+                        {
+                            <span class="pending-tag" title="서버에 아직 보내지 못했습니다">대기</span>
                         }
                     </div>
                     <span class="text">@s.Text</span>
@@ -45,8 +55,8 @@
     /// <summary>값이 바뀌면 처음부터 다시 불러온다 (새로 제출한 뒤).</summary>
     [Parameter] public int RefreshToken { get; set; }
 
-    /// <summary>방금 제출한 문장처럼 눈에 띄게 할 Submission.</summary>
-    [Parameter] public long? HighlightId { get; set; }
+    /// <summary>방금 제출한 문장처럼 눈에 띄게 할 제출의 ClientId.</summary>
+    [Parameter] public Guid? HighlightClientId { get; set; }
 
     [Parameter] public string Title { get; set; } = "지난 제출 문장";
 
@@ -56,6 +66,7 @@
     private long? _nextBefore;
     private bool _loading;
     private string? _error;
+    private bool _offline; // 서버에 닿지 않고 받아 둔 기록도 없다
     private ElementReference _sentinel;
     private IJSObjectReference? _observer;
     private DotNetObjectReference<SubmissionHistory>? _self;
@@ -71,6 +82,7 @@
         _items.Clear();
         _nextBefore = null;
         _error = null;
+        _offline = false;
         await LoadAsync(before: null);
     }
 
@@ -114,9 +126,16 @@
         {
             var page = await Api.GetSubmissionsAsync(CardId, before);
             if (generation != _generation) return; // 그 사이 다른 카드로 바뀌었다
-            _items.AddRange(page.Items.Where(s => _items.All(x => x.Id != s.Id)));
+            var items = Sync.Apply(CardId, page.Items, firstPage: before is null, hasMore: page.NextBefore is not null);
+            _items.AddRange(items.Where(s => _items.All(x => x.ClientId != s.ClientId)));
             _nextBefore = page.NextBefore;
             _rearm = _nextBefore is not null;
+        }
+        catch (ApiException ex) when (ex.Status == System.Net.HttpStatusCode.ServiceUnavailable && before is null)
+        {
+            if (generation != _generation) return;
+            _items.AddRange(Sync.Apply(CardId, [], firstPage: true, hasMore: false));
+            _offline = true;
         }
         catch (ApiException ex)
         {

@@ -29,6 +29,10 @@ public sealed class BrowserInterop(IJSRuntime js, NavigationManager nav) : IAsyn
     public async ValueTask<DownloadResult> DownloadAsync(string url, string fallbackName) =>
         await (await Module).InvokeAsync<DownloadResult>("download", url, fallbackName);
 
+    /// <summary>연결 상태가 바뀌면 target의 OnNetwork(bool)를 부른다. 지금 연결되어 있는지 돌려준다.</summary>
+    public async ValueTask<bool> WatchNetworkAsync<T>(DotNetObjectReference<T> target) where T : class =>
+        await (await Module).InvokeAsync<bool>("watchNetwork", target);
+
     public async ValueTask<string> TimeZoneAsync() => await (await Module).InvokeAsync<string>("timeZone");
 
     public async ValueTask<bool> ConfirmAsync(string message) => await (await Module).InvokeAsync<bool>("confirmAction", message);

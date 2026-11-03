@@ -1,5 +1,6 @@
 @page "/"
 @inject ApiClient Api
+@inject SyncQueue Sync
 
 <PageTitle>오늘 복습 - LongTerm7</PageTitle>
 
@@ -22,6 +23,10 @@
 </div>
 
 <ErrorBanner Message="@_error" />
+@if (YesterdaysSet)
+{
+    <p class="notice">오프라인이라 어제(@_today!.Today) 세트를 보여 줍니다. 이어서 풀면 오늘 공부로 저장됩니다.</p>
+}
 
 @if (_today is null)
 {
@@ -121,11 +126,17 @@ else
 
     private TodayCourseDto? Next => _today?.Courses.FirstOrDefault(c => DoneOf(c) < TotalOf(c));
 
+    // 오프라인인 채로 하루가 바뀌면 받아 둔 어제 세트가 온다 (D13)
+    private bool YesterdaysSet => _today is not null && Sync.DeviceToday() is { } today && string.CompareOrdinal(_today.Today, today) < 0;
+
     protected override async Task OnInitializedAsync()
     {
         try
         {
-            _today = await Api.GetTodayAsync();
+            await Sync.FlushBeforeLoadAsync();
+            var today = await Api.GetTodayAsync();
+            // 받아 둔 응답에는 그 뒤에 이 기기에서 낸 제출이 없다
+            _today = today with { Courses = [.. today.Courses.Select(Sync.Apply)] };
         }
         catch (ApiException ex)
         {

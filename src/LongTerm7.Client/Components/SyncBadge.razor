@@ -1,0 +1,23 @@
+@* 상단 막대의 대기 건수 (docs/design.md D13). 로그인한 화면에 뜰 때 대기열을 시작하므로, 다시 로그인하면 남은 것을 이어서 보낸다. *@
+@implements IDisposable
+@inject SyncQueue Sync
+
+@if (Sync.PendingCount > 0)
+{
+    <span class="sync-badge" title="서버에 아직 보내지 못한 제출과 채점입니다. 연결되면 보냅니다.">
+        대기 <b class="num">@Sync.PendingCount</b>
+    </span>
+}
+
+@code {
+    protected override void OnInitialized() => Sync.Changed += OnChanged;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Sync.StartAsync();
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Sync.Changed -= OnChanged;
+}

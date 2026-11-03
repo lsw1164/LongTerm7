@@ -1,6 +1,7 @@
 @inherits LayoutComponentBase
 @inject CookieAuthStateProvider Auth
 @inject ApiClient Api
+@inject SyncQueue Sync
 
 <AuthorizeView>
     <Authorized>
@@ -13,13 +14,14 @@
                     <NavLink href="settings">설정</NavLink>
                 </nav>
                 <div class="who">
+                    <SyncBadge />
                     <ThemeToggle />
                     @if (!string.IsNullOrEmpty(Auth.Me?.PictureUrl))
                     {
                         <img src="@Auth.Me.PictureUrl" alt="" referrerpolicy="no-referrer" />
                     }
                     <span>@Auth.Me?.Name</span>
-                    <button type="button" class="btn btn-quiet" @onclick="Api.LogoutAsync">로그아웃</button>
+                    <button type="button" class="btn btn-quiet" @onclick="LogoutAsync">로그아웃</button>
                 </div>
             </div>
         </header>
@@ -37,6 +39,22 @@
                 </ErrorContent>
             </ErrorBoundary>
         </main>
+        @if (_confirmLogout)
+        {
+            @* 대기열이 남은 채 로그아웃하면 보내고 나갈지 버리고 나갈지 고른다 (D13) *@
+            <div class="modal-backdrop">
+                <div class="card modal" role="dialog" aria-modal="true" aria-labelledby="logout-title">
+                    <h2 id="logout-title">보내지 못한 기록이 있습니다</h2>
+                    <p class="muted">서버에 아직 보내지 못한 제출과 채점이 <b class="num">@Sync.PendingCount</b>건 이 기기에 있습니다. 로그아웃하기 전에 보낼지 버릴지 고르세요.</p>
+                    <ErrorBanner Message="@_logoutError" />
+                    <div class="actions">
+                        <button type="button" class="btn btn-primary" disabled="@_leaving" @onclick="SendAndLogoutAsync">보내고 로그아웃</button>
+                        <button type="button" class="btn btn-danger" disabled="@_leaving" @onclick="DiscardAndLogoutAsync">버리고 로그아웃</button>
+                        <button type="button" class="btn btn-quiet" disabled="@_leaving" @onclick="CancelLogout">취소</button>
+                    </div>
+                </div>
+            </div>
+        }
     </Authorized>
     <NotAuthorized>
         <Login />
@@ -45,7 +63,51 @@
         <div class="boot"><b>LongTerm7</b>로그인 상태를 확인하는 중입니다.</div>
     </Authorizing>
 </AuthorizeView>
+<SnackbarHost />
 
 @code {
     private ErrorBoundary? _boundary;
+    private bool _confirmLogout;
+    private bool _leaving;
+    private string? _logoutError;
+
+    private async Task LogoutAsync()
+    {
+        if (Sync.PendingCount > 0)
+        {
+            _logoutError = null;
+            _confirmLogout = true;
+            return;
+        }
+        await LeaveAsync();
+    }
+
+    private async Task SendAndLogoutAsync()
+    {
+        _leaving = true;
+        _logoutError = null;
+        await Sync.FlushAsync();
+        _leaving = false;
+        if (Sync.PendingCount > 0)
+        {
+            _logoutError = "보내지 못했습니다. 연결된 뒤 다시 시도하거나, 버리고 로그아웃하세요.";
+            return;
+        }
+        await LeaveAsync();
+    }
+
+    private async Task DiscardAndLogoutAsync()
+    {
+        Sync.DiscardPending();
+        await LeaveAsync();
+    }
+
+    private void CancelLogout() => _confirmLogout = false;
+
+    private async Task LeaveAsync()
+    {
+        _confirmLogout = false;
+        Sync.ForgetSent();
+        await Api.LogoutAsync();
+    }
 }

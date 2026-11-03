@@ -17,5 +17,7 @@ builder.Services.AddScoped<AuthenticationStateProvider>(sp => sp.GetRequiredServ
 builder.Services.AddScoped<ApiClient>();
 builder.Services.AddScoped<BrowserInterop>();
 builder.Services.AddScoped<CsvExporter>();
+builder.Services.AddScoped<Snackbar>();
+builder.Services.AddScoped<SyncQueue>();
 
 await builder.Build().RunAsync();
