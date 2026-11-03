@@ -40,7 +40,7 @@ public enum SyncState
 /// <list type="bullet">
 /// <item>401: 대기열을 둔 채 로그인을 요구하고, 다시 로그인하면 이어서 보낸다.</item>
 /// <item>401을 뺀 4xx: 다시 보내도 저장되지 않으므로 그 항목을 빼고 알린다.</item>
-/// <item>5xx와 네트워크 오류: 30초, 1분, 2분 뒤에 다시 보낸다 (그 뒤로는 2분마다). 브라우저가 다시 연결되면 바로 보낸다.</item>
+/// <item>5xx와 네트워크 오류: 30초, 1분, 2분 뒤에 다시 보낸다 (그 뒤로는 2분마다). 브라우저가 다시 연결되면 바로 보내고, 그게 실패하면 2초 뒤 한 번 더 보낸다.</item>
 /// </list>
 /// 스낵바는 상태(온라인, 오프라인, 로그인 필요)가 바뀔 때와 항목을 뺄 때만 띄운다.
 /// localStorage는 동기 호출로 읽고 쓴다. 읽고 고치고 쓰는 사이에 다른 작업이 끼어들지 않게 하려는 것이다.
@@ -49,6 +49,7 @@ public sealed class SyncQueue : IDisposable
 {
     private const string StorageKey = "lt7.queue";
     private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(2)];
+    private static readonly TimeSpan ReconnectRetry = TimeSpan.FromSeconds(2);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private readonly ApiClient _api;
@@ -251,6 +252,13 @@ public sealed class SyncQueue : IDisposable
         }
         _retryStep = 0;
         await FlushAsync();
+        if (State == SyncState.Offline && PendingCount > 0)
+        {
+            // online 이벤트가 실제로 요청이 나가기 조금 전에 올 때가 있다. 그 실패로 30초를 기다리지 않고 곧 한 번 더 보낸다.
+            await Task.Delay(ReconnectRetry);
+            _retryStep = 0;
+            await FlushAsync();
+        }
         if (State == SyncState.Offline && PendingCount == 0) SetState(SyncState.Online);
     }
 
