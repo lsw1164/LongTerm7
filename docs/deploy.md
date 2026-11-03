@@ -143,6 +143,31 @@ podman compose ps                           # 상태
 
 누구나 가입할 수 있다. Funnel에는 WAF나 속도 제한 기능이 없다. 악용이 보이면 도메인을 사서 Cloudflare Tunnel(위)로 옮기는 것이 다음 단계다.
 
+### 0.1.0으로 되돌리기
+
+0.1.0은 오프라인 모드(D13) 전 버전이다. git 태그 `0.1.0`(ed2e22f)과 이미지 `localhost/longterm7:0.1.0`이 같은 버전이다. 오프라인 모드를 배포하기 직전의 DB 백업은 `~/LongTerm7-backups/before-offline-0.1.0-20261104.dump`에 있다. 이 파일은 이름이 달라서 매일 백업을 정리할 때 지워지지 않는다.
+
+DB도 같이 되돌려야 한다. 그 뒤 버전이 `Submissions`에 `ClientId` 열(NOT NULL, 기본값 0000…)과 `(UserId, ClientId)` 고유 인덱스를 더했기 때문이다. 0.1.0은 이 열을 쓰지 않으므로, 그대로 두면 사용자마다 두 번째 제출부터 고유 인덱스에 걸려 저장되지 않는다. 아래 SQL은 마이그레이션의 Down과 같고, 배포 뒤에 쌓인 제출은 남긴다. 운영 DB 복사본에서 되돌린 뒤 0.1.0으로 제출하고, 다시 새 버전을 올려 마이그레이션이 다시 적용되는 것까지 확인했다 (2026-11-04).
+
+```bash
+podman compose stop app
+podman compose exec -T db psql -U longterm7 -d longterm7 -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+DROP INDEX "IX_Submissions_UserId_ClientId";
+ALTER TABLE "Submissions" DROP COLUMN "ClientId";
+CREATE INDEX "IX_Submissions_UserId" ON "Submissions" ("UserId");
+DELETE FROM "__EFMigrationsHistory" WHERE "MigrationId" = '20261103172343_SubmissionClientId';
+COMMIT;
+SQL
+podman tag localhost/longterm7:0.1.0 localhost/longterm7:latest
+git checkout 0.1.0                          # 나중에 --build 해도 0.1.0이 빌드되게
+podman compose up -d --force-recreate app
+```
+
+배포 뒤 기록을 버려도 되면 SQL 대신 위 백업을 되돌려도 된다 (`scripts/home.sh` 맨 위 주석의 `pg_restore --clean`). 다시 새 버전으로 갈 때는 브랜치로 돌아와 `podman compose up -d --build`를 하면 마이그레이션이 다시 적용된다.
+
+이미 새 버전을 연 브라우저에는 서비스 워커가 남는다. 네트워크 우선이라 온라인이면 서버의 0.1.0을 받는다. 오프라인일 때만 받아 둔 새 버전이 열리고, 그 제출은 0.1.0 서버에 `/api/sync`가 없어서 저장되지 않는다.
+
 ### 확인한 것
 
 - `.env`의 `COMPOSE_FILE`로 override가 적용된다. 개발용 로그인이 꺼지고, 앱 포트가 열리지 않고, 필요한 값이 없으면 시작하지 않는다.
