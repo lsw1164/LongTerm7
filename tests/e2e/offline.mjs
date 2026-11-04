@@ -53,13 +53,13 @@ const answer = async (text, grade) => {
 };
 
 try {
-  // 1. 로그인과 코스 준비: Day 1, 2에 3장씩, 진도 2에서 시작 → 오늘 세트는 Day 2(0일차), Day 1(1일차)의 6장
+  // 1. 로그인과 코스 준비: Day 1에 3장, Day 2에 4장, 진도 2에서 시작 → 오늘 세트는 Day 2(0일차), Day 1(1일차)의 7장
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.goto(BASE + '/');
   await page.waitFor(bodyHas('개발용 로그인'));
   check('dev login', (await postJson('/api/auth/dev-login', { email: EMAIL, name: '오프라인' })).status === 204);
   const course = JSON.parse((await postJson('/api/courses', { name: '오프라인 코스', dayCapacity: 100 })).body);
-  const csv = 'day,korean,english\n' + [1, 1, 1, 2, 2, 2].map((d, i) => `${d},한글 ${i + 1},English ${i + 1}`).join('\n');
+  const csv = 'day,korean,english\n' + [1, 1, 1, 2, 2, 2, 2].map((d, i) => `${d},한글 ${i + 1},English ${i + 1}`).join('\n');
   await api(`/api/courses/${course.id}/import`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: csv });
   await postJson(`/api/courses/${course.id}/activate`, { startProgress: 2 });
 
@@ -69,7 +69,7 @@ try {
   await page.waitFor('navigator.serviceWorker.controller !== null', 60000);
   const set = await serverToday(course.id);
   const today = set.today;
-  check('today set has six cards with answers and offsets', set.cards.length === 6 && set.cards.every((c) => c.answer && c.offset !== undefined), J(set.cards.map((c) => c.offset)));
+  check('today set has seven cards with answers and offsets', set.cards.length === 7 && set.cards.every((c) => c.answer && c.offset !== undefined), J(set.cards.map((c) => c.offset)));
   const wanted = ['/api/auth/me', '/api/courses', `/api/courses/${course.id}/today`, ...set.cards.map((c) => `/api/cards/${c.cardId}/submissions?limit=10`)];
   await page.waitFor(`caches.open('lt7-api').then(c => c.keys()).then(keys => {
     const have = keys.map(k => { const u = new URL(k.url); return u.pathname + u.search; });
@@ -80,10 +80,10 @@ try {
   // 3. 네트워크를 끊고 새로고침해도 앱과 오늘 세트가 뜬다
   await page.setOffline(true);
   await reload();
-  await page.waitFor(`${bodyHas('오늘 복습')} && ${bodyHas('오프라인 코스')} && ${bodyHas('0 / 6')}`, 30000);
+  await page.waitFor(`${bodyHas('오늘 복습')} && ${bodyHas('오프라인 코스')} && ${bodyHas('0 / 7')}`, 30000);
   check('offline reload opens the app and the cached today set', true);
-  await page.waitFor(`document.querySelector('.snackbar')`);
-  check('snackbar says offline once', (await snackbars()).includes('오프라인입니다'), await snackbars());
+  await sleep(1500);
+  check('going offline shows no snackbar (the top bar is enough)', (await snackbars()) === '', await snackbars());
   await page.shot(OUT + 'off-01-home-offline.png');
 
   // 4. 오프라인에서 두 장을 풀고 채점한다. 화면은 기다리지 않고 넘어가고, 대기열에 쌓인다.
@@ -102,21 +102,28 @@ try {
   // 5. 오프라인으로 새로고침해도 푼 카드는 완료로 남고, 지난 제출에 "대기"가 붙는다
   await page.goto(`${BASE}/study/${course.id}?card=${first}`);
   await page.waitFor(`document.querySelector('.answer .model') && document.querySelector('.jump-panel summary')`);
-  check('offline reload keeps the answered cards done', (await page.eval(`document.querySelector('.jump-panel summary').innerText`)).includes('2 / 6'));
+  check('offline reload keeps the answered cards done', (await page.eval(`document.querySelector('.jump-panel summary').innerText`)).includes('2 / 7'));
   check('revisited card shows the offline answer and grade',
     (await page.eval(`document.querySelector('textarea#writing').value`)) === 'I write offline.'
     && await page.eval(`document.querySelector('button.grade[data-grade="Hard"]').getAttribute('aria-pressed') === 'true'`));
   check('history tags the unsent submission', await page.eval(`[...document.querySelectorAll('.history li')].some(li => li.innerText.includes('I write offline.') && li.querySelector('.pending-tag'))`));
 
-  // 6. 다시 연결되면 뒤에서 보내고, 상태가 바뀐 것만 알린다
+  // 6. 다시 연결되면 뒤에서 보낸다. 2건 이상 쌓였던 것을 다 보냈을 때만 알린다 (다시 연결됐다는 알림은 없다).
   await page.setOffline(false);
   await page.waitFor(`!document.querySelector('.sync-badge')`, 30000);
   await page.waitFor(bodyHas('2건을 서버에 보냈습니다'));
-  check('back online sends the queue and says so', true, await snackbars());
+  check('back online sends the queue and says so once', (await snackbars()) === '이 기기에 남아 있던 2건을 서버에 보냈습니다.', await snackbars());
   const synced = await serverToday(course.id);
   check('server counts both cards done', synced.done === 2, `${synced.done}/${synced.total}`);
   check('server keeps the offline grade', (await serverHistory(first))[0]?.grade === 'Hard' && (await serverHistory(second))[0]?.grade === 'Good');
   check('sent items stay on the device for the day', (await queue()).filter((e) => e.sent).length === 2);
+
+  // 온라인에서 내고 채점하면 바로 보내지고 아무것도 알리지 않는다
+  await openStudy(course.id);
+  const quiet = await answer('Online and quiet.', 'Easy');
+  await page.waitFor(`JSON.parse(localStorage.getItem('lt7.queue') ?? '[]').every(e => e.sent)`, 30000);
+  await sleep(500);
+  check('online submit and grade show no snackbar', (await snackbars()) === '' && (await serverHistory(quiet))[0]?.grade === 'Easy', await snackbars());
 
   // 7. 오프라인인 사이 다른 기기에서 카드를 지우면 영구 실패: 그 항목을 빼고 알린다
   await page.goto(`${BASE}/study/${course.id}`);
@@ -127,7 +134,8 @@ try {
   check('card deleted on the server meanwhile', (await server(`/api/cards/${doomed}`, { method: 'DELETE' })).status === 204);
   await page.setOffline(false);
   await page.waitFor(bodyHas('저장하지 못해 대기열에서 뺐습니다'), 30000);
-  check('permanent failure drops the item and tells', (await pending()).length === 0 && (await badge()) === '', await snackbars());
+  check('permanent failure drops the item and tells only that', (await pending()).length === 0 && (await badge()) === ''
+    && (await snackbars()).startsWith('제출 하나를 저장하지 못해') && !(await snackbars()).includes('|'), await snackbars());
   await openStudy(course.id); // 온라인으로 다시 받아서 지운 카드가 없는 세트를 캐시에 둔다
 
   // 8. 오프라인인 채로 새벽 4시를 넘기면 어제 세트를 이어서 푼다. 7차 칸 offset은 비우고, 서버는 실제 시각(오늘)으로 저장한다.
@@ -150,6 +158,7 @@ try {
   await page.waitFor(`${bodyHas('오늘 복습')} && !document.querySelector('.sync-badge')`, 30000);
   const lateSaved = (await serverHistory(late))[0];
   check('server stores it on today by its own clock', lateSaved?.text === 'After four.' && lateSaved.studyDate === today, J(lateSaved));
+  check('a single waiting item is sent without a snackbar', !(await snackbars()).includes('보냈습니다'), await snackbars());
 
   // 9. 동기화가 401이면 대기열을 둔 채 로그인을 요구하고, 다시 로그인하면 이어서 보낸다
   await openStudy(course.id);

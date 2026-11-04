@@ -6,7 +6,7 @@ public sealed record SnackbarMessage(int Id, string Text, string? ActionLabel = 
     public bool Sticky => Action is not null;
 }
 
-/// <summary>스낵바 알림 (docs/design.md D13: 동기화 상태가 바뀔 때, 새 버전이 준비됐을 때). SnackbarHost가 그린다.</summary>
+/// <summary>스낵바 알림 (docs/design.md D13: 쌓였던 대기열을 다 보냈을 때, 로그인이 끊겼을 때, 항목을 뺄 때, 새 버전이 준비됐을 때). SnackbarHost가 그린다.</summary>
 public sealed class Snackbar
 {
     private readonly List<SnackbarMessage> _messages = [];

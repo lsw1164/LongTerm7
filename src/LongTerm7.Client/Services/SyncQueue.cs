@@ -42,7 +42,8 @@ public enum SyncState
 /// <item>401을 뺀 4xx: 다시 보내도 저장되지 않으므로 그 항목을 빼고 알린다.</item>
 /// <item>5xx와 네트워크 오류: 30초, 1분, 2분 뒤에 다시 보낸다 (그 뒤로는 2분마다). 브라우저가 다시 연결되면 바로 보내고, 그게 실패하면 2초 뒤 한 번 더 보낸다.</item>
 /// </list>
-/// 스낵바는 상태(온라인, 오프라인, 로그인 필요)가 바뀔 때와 항목을 뺄 때만 띄운다.
+/// 스낵바는 2건 이상 쌓였던 대기열을 다 보냈을 때, 로그인이 끊겼을 때, 항목을 뺄 때만 띄운다.
+/// 오프라인이 되거나 다시 연결된 것은 알리지 않는다 (상단 막대의 대기 건수로 충분하다).
 /// localStorage는 동기 호출로 읽고 쓴다. 읽고 고치고 쓰는 사이에 다른 작업이 끼어들지 않게 하려는 것이다.
 /// </summary>
 public sealed class SyncQueue : IDisposable
@@ -63,6 +64,7 @@ public sealed class SyncQueue : IDisposable
     private CancellationTokenSource? _retry;
     private int _retryStep;
     private bool _watching;
+    private Backlog _backlog = new(null, 0, 0);
     private DotNetObjectReference<SyncQueue>? _self;
 
     public SyncQueue(ApiClient api, CookieAuthStateProvider auth, BrowserInterop browser, Snackbar snackbar, IJSRuntime js)
@@ -113,6 +115,12 @@ public sealed class SyncQueue : IDisposable
         Prune();
         await FlushAsync();
     }
+
+    /// <summary>
+    /// 한 번 쌓였다가 다 보낼 때까지의 대기열. Peak는 보내려고 볼 때마다 센 대기 건수의 최댓값이고, Sent는 그동안 보낸 건수다.
+    /// 온라인에서 내고 채점한 것은 한 건씩 바로 나가므로 Peak가 1에 머문다.
+    /// </summary>
+    private sealed record Backlog(long? UserId, int Peak, int Sent);
 
     /// <summary>제출을 대기열에 넣고 뒤에서 보낸다. 어제 세트에서 낸 것이면 7차 칸 offset을 비운다 (보강 진입에 쓰지 않는다).</summary>
     public QueuedSubmission Submit(long courseId, StudyCardDto card, string text, bool yesterdaysSet)
@@ -232,6 +240,7 @@ public sealed class SyncQueue : IDisposable
     {
         if (UserId is not { } userId) return;
         Mutate(list => list.RemoveAll(e => e.UserId == userId && !e.Sent));
+        _backlog = new(null, 0, 0);
     }
 
     /// <summary>로그아웃: 이 사용자의 보낸 기록을 지운다. 서버에 이미 있으므로 이 기기에 둘 까닭이 없다.</summary>
@@ -266,9 +275,10 @@ public sealed class SyncQueue : IDisposable
     {
         _retry?.Cancel();
         if (UserId is not { } userId) return;
-        var sent = 0;
+        if (_backlog.UserId != userId) _backlog = new(userId, 0, 0);
         while ((_entries = Load()).FirstOrDefault(e => e.UserId == userId && !e.Sent) is { } next)
         {
+            _backlog = _backlog with { Peak = Math.Max(_backlog.Peak, CountPending(userId)) };
             try
             {
                 await _api.SyncAsync(next.ToRequest());
@@ -276,7 +286,8 @@ public sealed class SyncQueue : IDisposable
             catch (ApiException ex) when (ex.Status == HttpStatusCode.Unauthorized)
             {
                 // ApiClient가 이미 로그인 화면으로 바꿨다. 대기열은 그대로 두고, 다시 로그인하면 이어서 보낸다.
-                SetState(SyncState.NeedsLogin, $"로그인이 끊겼습니다. 다시 로그인하면 이 기기에 남은 {CountPending(userId)}건을 보냅니다.");
+                _snackbar.Show($"로그인이 끊겼습니다. 다시 로그인하면 이 기기에 남은 {CountPending(userId)}건을 보냅니다.");
+                SetState(SyncState.NeedsLogin);
                 return;
             }
             catch (ApiException ex) when ((int)ex.Status is >= 400 and < 500)
@@ -297,13 +308,14 @@ public sealed class SyncQueue : IDisposable
                 var i = list.IndexOf(next);
                 if (i >= 0) list[i] = next with { Sent = true };
             });
-            sent++;
+            _backlog = _backlog with { Sent = _backlog.Sent + 1 };
         }
         _retryStep = 0;
-        if (sent > 0 || State == SyncState.NeedsLogin)
-        {
-            SetState(SyncState.Online, sent > 0 ? $"이 기기에 남아 있던 {sent}건을 서버에 보냈습니다." : null);
-        }
+        var drained = _backlog;
+        _backlog = new(userId, 0, 0);
+        if (drained is { Peak: >= 2, Sent: > 0 }) _snackbar.Show($"이 기기에 남아 있던 {drained.Sent}건을 서버에 보냈습니다.");
+        // 보낼 것이 없었으면 연결 상태를 모르므로 그대로 둔다
+        if (drained.Sent > 0 || State == SyncState.NeedsLogin) SetState(SyncState.Online);
     }
 
     private void ScheduleRetry()
@@ -327,22 +339,10 @@ public sealed class SyncQueue : IDisposable
         await FlushAsync();
     }
 
-    private void SetState(SyncState state, string? message = null)
+    private void SetState(SyncState state)
     {
-        if (State == state)
-        {
-            if (message is not null) _snackbar.Show(message);
-            return;
-        }
-        var was = State;
+        if (State == state) return;
         State = state;
-        message ??= state switch
-        {
-            SyncState.Offline => "오프라인입니다. 제출과 채점은 이 기기에 두었다가 연결되면 보냅니다.",
-            SyncState.Online when was == SyncState.Offline => "다시 연결되었습니다.",
-            _ => null,
-        };
-        if (message is not null) _snackbar.Show(message);
         Changed?.Invoke();
     }
 
