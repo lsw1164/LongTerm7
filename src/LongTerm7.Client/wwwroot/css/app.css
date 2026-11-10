@@ -845,9 +845,9 @@ details.disclose[open] summary { margin-bottom: 12px; }
 }
 .login .dev { margin-top: 24px; padding-top: 20px; border-top: 1px dashed var(--line-strong); display: grid; gap: 10px; }
 
-/* 복사 버튼, 듣기 버튼 */
+/* 복사 버튼, 듣기 버튼, 지우기 버튼 */
 
-.copy, .speak {
+.copy, .speak, .clear {
     display: inline-grid;
     place-items: center;
     flex-shrink: 0;
@@ -861,7 +861,7 @@ details.disclose[open] summary { margin-bottom: 12px; }
     cursor: pointer;
 }
 
-.copy:hover, .speak:hover { color: var(--ink); background: var(--track); }
+.copy:hover, .speak:hover, .clear:hover { color: var(--ink); background: var(--track); }
 .copy.copied { color: var(--teal-text); }
 .copy.failed { color: var(--danger); }
 

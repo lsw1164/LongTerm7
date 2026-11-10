@@ -131,17 +131,19 @@ try {
   // 5a. Clear Draft: Esc와 ✕ 버튼으로 쓰던 문장을 지운다
   const draft = () => page.eval(`document.querySelector('textarea#writing').value`);
   const focused = () => page.eval(`document.activeElement?.id === 'writing'`);
-  check('no clear button while the draft is empty', await page.eval(`!document.querySelector('.clear-draft')`));
+  check('no clear button while the draft is empty', await page.eval(`!document.querySelector('.label-row .clear')`));
   await page.type('I will clear this.');
-  await page.waitFor(`document.querySelector('.clear-draft')`);
+  await page.waitFor(`document.querySelector('.label-row .clear')`);
+  await page.shot(OUT + '06b-study-draft.png');
   await page.key('Escape', 'Escape', 27);
-  await page.waitFor(`!document.querySelector('.clear-draft')`);
+  await page.waitFor(`!document.querySelector('.label-row .clear')`);
   check('esc clears the draft and keeps focus', (await draft()) === '' && await focused(), J(await draft()));
+  check('clearing the draft drops the empty-submit message', await page.eval(`!document.querySelector('.field-error')`));
   await page.eval(`document.execCommand('undo')`);
-  await page.waitFor(`document.querySelector('.clear-draft')`);
+  await page.waitFor(`document.querySelector('.label-row .clear')`);
   check('undo brings the cleared draft back', (await draft()) === 'I will clear this.', J(await draft()));
-  await realClick('.clear-draft');
-  await page.waitFor(`!document.querySelector('.clear-draft')`);
+  await realClick('.label-row .clear');
+  await page.waitFor(`!document.querySelector('.label-row .clear')`);
   check('clear button clears the draft and keeps focus', (await draft()) === '' && await focused(), J(await draft()));
 
   const answers = ['I get stuck in traffic.', 'It is getting colder.', 'Did you get it?', 'How do I get to the stop?', 'I get up at seven.'];

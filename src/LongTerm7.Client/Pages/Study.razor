@@ -116,7 +116,7 @@
                 @if (CanClearDraft)
                 {
                     @* 마우스로 눌러도 포커스를 가져가지 않는다: 입력창에 그대로 남아 이어서 쓴다 *@
-                    <button type="button" class="copy clear-draft" title="입력 지우기 (Esc)" aria-label="입력 지우기"
+                    <button type="button" class="clear" title="입력 지우기 (Esc)" aria-label="입력 지우기"
                             @onclick="ClearDraftAsync" @onmousedown:preventDefault>
                         @Icons.Close
                     </button>
@@ -130,7 +130,7 @@
         <textarea id="writing" class="writing" rows="1" lang="@CardSides.AnswerLang(Direction)" placeholder="@CardSides.Placeholder(Direction)"
                   autocomplete="off" autocapitalize="sentences" spellcheck="false"
                   readonly="@(_result is not null || _loadingAnswer)"
-                  @ref="_textarea" @bind="_draft" @bind:event="oninput"></textarea>
+                  @ref="_textarea" @bind="_draft" @bind:event="oninput" @bind:after="OnDraftInput"></textarea>
         @if (_inputError is not null)
         {
             <p class="field-error" role="alert">@_inputError</p>
@@ -250,6 +250,9 @@
     private int DoneCount => _queue.Count(c => c.DoneToday);
     private string Percent => _queue.Count == 0 ? "0" : (DoneCount * 100.0 / _queue.Count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
     private bool CanSpeak => _speech is { Supported: true };
+
+    // 답을 내기 전, 쓰던 문장(Draft)이 있을 때만 지울 수 있다. 공백만 있어도 지운다.
+    private bool CanClearDraft => _result is null && !_loadingAnswer && _draft.Length > 0;
 
     // 듣기로 읽을 영어 문장. 한→영은 답이 열린 뒤의 추천 답안, 영→한은 문제다. 답을 쓰기 전에 영어 답을 들려주지 않는다.
     private string? EnglishOnScreen =>
@@ -544,9 +547,6 @@
         return Task.CompletedTask;
     }
 
-    // 답을 내기 전, 쓰던 문장(Draft)이 있을 때만 지울 수 있다
-    private bool CanClearDraft => _result is null && !_loadingAnswer && _draft.Length > 0;
-
     /// <summary>
     /// Clear Draft: 쓰던 문장을 지운다. 이미 낸 제출은 건드리지 않는다.
     /// 브라우저에서 지워야 Ctrl/Cmd+Z로 되살릴 수 있으므로 JS에 맡기고, 값은 input 이벤트로 돌아온다. Esc도 같은 길이다.
@@ -557,6 +557,7 @@
         if (_keys is not { } keys)
         {
             _draft = "";
+            OnDraftInput();
             return;
         }
         try
@@ -567,6 +568,12 @@
         {
             // 그 사이 화면을 떠나서 뗐다
         }
+    }
+
+    // 쓰던 문장을 다 지우면 지난 제출 시도의 안내("내용을 입력해 주세요." 등)도 지운다. Esc와 ✕도 여기로 온다.
+    private void OnDraftInput()
+    {
+        if (_draft.Length == 0) _inputError = null;
     }
 
     /// <summary>답을 닫고 빈 입력창으로 돌아간다. 다시 제출하면 기록이 하나 더 남는다.</summary>
