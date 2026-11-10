@@ -128,6 +128,22 @@ try {
   await page.waitFor(bodyHas('내용을 입력해 주세요.'));
   check('empty submit is rejected inline', true);
 
+  // 5a. Clear Draft: Esc와 ✕ 버튼으로 쓰던 문장을 지운다
+  const draft = () => page.eval(`document.querySelector('textarea#writing').value`);
+  const focused = () => page.eval(`document.activeElement?.id === 'writing'`);
+  check('no clear button while the draft is empty', await page.eval(`!document.querySelector('.clear-draft')`));
+  await page.type('I will clear this.');
+  await page.waitFor(`document.querySelector('.clear-draft')`);
+  await page.key('Escape', 'Escape', 27);
+  await page.waitFor(`!document.querySelector('.clear-draft')`);
+  check('esc clears the draft and keeps focus', (await draft()) === '' && await focused(), J(await draft()));
+  await page.eval(`document.execCommand('undo')`);
+  await page.waitFor(`document.querySelector('.clear-draft')`);
+  check('undo brings the cleared draft back', (await draft()) === 'I will clear this.', J(await draft()));
+  await realClick('.clear-draft');
+  await page.waitFor(`!document.querySelector('.clear-draft')`);
+  check('clear button clears the draft and keeps focus', (await draft()) === '' && await focused(), J(await draft()));
+
   const answers = ['I get stuck in traffic.', 'It is getting colder.', 'Did you get it?', 'How do I get to the stop?', 'I get up at seven.'];
   let firstUrl = '';
   for (let i = 0; i < getToday.cards.length; i++) {

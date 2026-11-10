@@ -12,5 +12,7 @@ public static class Icons
 
     public static readonly MarkupString Check = Svg("""<path d="M20 6 9 17l-5-5"/>""");
 
+    public static readonly MarkupString Close = Svg("""<path d="M18 6 6 18"/><path d="m6 6 12 12"/>""");
+
     public static readonly MarkupString Speaker = Svg("""<path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>""");
 }

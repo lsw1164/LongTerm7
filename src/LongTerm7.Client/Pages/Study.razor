@@ -112,10 +112,20 @@
 
         <div class="label-row">
             <label class="label" for="writing">제출 문장</label>
-            @if (!string.IsNullOrWhiteSpace(_draft))
-            {
-                <CopyButton Text="@_draft.Trim()" Label="제출 문장" />
-            }
+            <span class="tools">
+                @if (CanClearDraft)
+                {
+                    @* 마우스로 눌러도 포커스를 가져가지 않는다: 입력창에 그대로 남아 이어서 쓴다 *@
+                    <button type="button" class="copy clear-draft" title="입력 지우기 (Esc)" aria-label="입력 지우기"
+                            @onclick="ClearDraftAsync" @onmousedown:preventDefault>
+                        @Icons.Close
+                    </button>
+                }
+                @if (!string.IsNullOrWhiteSpace(_draft))
+                {
+                    <CopyButton Text="@_draft.Trim()" Label="제출 문장" />
+                }
+            </span>
         </div>
         <textarea id="writing" class="writing" rows="1" lang="@CardSides.AnswerLang(Direction)" placeholder="@CardSides.Placeholder(Direction)"
                   autocomplete="off" autocapitalize="sentences" spellcheck="false"
@@ -133,7 +143,7 @@
         else if (_result is null)
         {
             <div class="submit-row">
-                <span class="keys"><kbd>Enter</kbd> 제출, <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈</span>
+                <span class="keys"><kbd>Enter</kbd> 제출, <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈, <kbd>Esc</kbd> 지우기</span>
                 <button type="button" class="btn btn-primary" @onclick="SubmitAsync">제출</button>
             </div>
         }
@@ -532,6 +542,31 @@
         if (_result is null) return Task.CompletedTask;
         Nav.NavigateTo(NextIndex(_index) is { } next ? CardUrl(_queue[next], _reviewAll) : DoneUrl);
         return Task.CompletedTask;
+    }
+
+    // 답을 내기 전, 쓰던 문장(Draft)이 있을 때만 지울 수 있다
+    private bool CanClearDraft => _result is null && !_loadingAnswer && _draft.Length > 0;
+
+    /// <summary>
+    /// Clear Draft: 쓰던 문장을 지운다. 이미 낸 제출은 건드리지 않는다.
+    /// 브라우저에서 지워야 Ctrl/Cmd+Z로 되살릴 수 있으므로 JS에 맡기고, 값은 input 이벤트로 돌아온다. Esc도 같은 길이다.
+    /// </summary>
+    private async Task ClearDraftAsync()
+    {
+        if (!CanClearDraft) return;
+        if (_keys is not { } keys)
+        {
+            _draft = "";
+            return;
+        }
+        try
+        {
+            await keys.InvokeVoidAsync("clear");
+        }
+        catch (ObjectDisposedException)
+        {
+            // 그 사이 화면을 떠나서 뗐다
+        }
     }
 
     /// <summary>답을 닫고 빈 입력창으로 돌아간다. 다시 제출하면 기록이 하나 더 남는다.</summary>

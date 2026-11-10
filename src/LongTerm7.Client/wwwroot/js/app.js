@@ -17,7 +17,7 @@ export function observeSentinel(element, dotnetRef) {
 let activeStudyKeys = null;
 
 /**
- * 영작 입력창: Enter 제출 (Shift+Enter 줄바꿈), 높이 자동 조절,
+ * 영작 입력창: Enter 제출 (Shift+Enter 줄바꿈), Esc는 쓰던 문장 지우기 (Clear Draft), 높이 자동 조절,
  * 답이 열린 뒤 입력창 밖에서 누른 Enter / →는 다음 문제, 숫자 1–4는 채점, R은 영어 문장 듣기.
  * 답이 열리면 입력창이 readonly라서 그 안에서 눌러도 입력 중으로 보지 않는다.
  * 조합 중(한글, 모바일 키보드의 단어 입력)에 누른 Enter는 keydown에서 건너뛰므로,
@@ -30,9 +30,26 @@ export function attachStudyKeys(textarea, dotnetRef) {
     textarea.style.height = `${textarea.scrollHeight}px`;
   };
   const submit = () => dotnetRef.invokeMethodAsync('OnEnter', textarea.value);
+  // 쓰던 문장을 지운다. 브라우저의 편집 명령으로 지워야 Ctrl/Cmd+Z로 되살릴 수 있다. input 이벤트가 나가서 Blazor 쪽 값도 비워진다.
+  const clear = () => {
+    textarea.focus();
+    if (textarea.readOnly || textarea.value === '') return;
+    textarea.select();
+    if (!document.execCommand('delete') || textarea.value !== '') {
+      textarea.value = '';
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  };
   let shiftEnter = false;
   const onTextareaKey = (e) => {
     shiftEnter = e.key === 'Enter' && e.shiftKey;
+    // 조합 중의 Esc는 브라우저가 조합을 취소하는 데 쓰므로 건드리지 않는다
+    if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+      && !textarea.readOnly && textarea.value !== '') {
+      e.preventDefault();
+      clear();
+      return;
+    }
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
     submit();
@@ -69,6 +86,7 @@ export function attachStudyKeys(textarea, dotnetRef) {
   const handle = {
     grow,
     focus() { textarea.focus(); },
+    clear,
     dispose() {
       textarea.removeEventListener('keydown', onTextareaKey);
       textarea.removeEventListener('beforeinput', onBeforeInput);
