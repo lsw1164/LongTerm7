@@ -13,7 +13,9 @@ public static class Format
         if (!c.IsActive || c.Day is not { } day) return null;
         if (c.StopPlan is { ReviewOnly: true } plan) return ReviewOnly(plan);
         var round = c.Round >= 2 ? $" ({c.Round}회차)" : null;
-        return $"진행 중, 오늘 {Day(day)}{round}{(c.StopPlan is null ? null : " · 이번 회차까지만")}";
+        // 예약한 뒤 DayCount가 바뀌면 지금 회차와 예약한 회차가 다를 수 있다
+        var until = c.StopPlan is not { } stop ? null : stop.AfterRound == c.Round ? " · 이번 회차까지만" : $" · {stop.AfterRound}회차까지만";
+        return $"진행 중, 오늘 {Day(day)}{round}{until}";
     }
 
     /// <summary>새 Day가 끝난 코스: 남은 공부일 수는 오늘을 포함한다.</summary>

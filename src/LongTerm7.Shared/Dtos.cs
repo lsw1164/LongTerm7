@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace LongTerm7.Shared;
 
 // API 계약 (docs/design.md §5). 서버와 클라이언트가 같이 쓴다.
-// 용어 (§1): Course(큰 학습 묶음) → Day(하루에 새로 배우는 분량) → Card(문장 또는 단어 하나). 진도(Progress)는 공부한 날에만 1 오르는 N이다.
+// 용어 (§1): Course(큰 학습 묶음) → Day(하루에 새로 배우는 분량) → Card(문장 또는 단어 하나). 진도(Progress)는 공부한 날에만 1 오르는 N이다 (멈춤을 예약한 코스는 복습할 카드가 없는 날에도 오른다, §2.3).
 
 public sealed record MeDto(long Id, string Email, string Name, string? PictureUrl, string TimeZone, int RolloverHour, string Today);
 

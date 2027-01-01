@@ -23,7 +23,7 @@ public static class Schedule
         {
             var x = n - Offsets[i];
             if (x < 1) continue;
-            if (stopAfterRound is { } last && x > LastNewDay(dayCount, last)) continue;
+            if (stopAfterRound is { } last && x > LastNewDayProgress(dayCount, last)) continue;
             var day = DayOf(x, dayCount);
             if (seen.Add(day)) slots.Add(new ScheduleSlot(Labels[i], Offsets[i], day, RoundOf(x, dayCount)));
         }
@@ -37,10 +37,10 @@ public static class Schedule
     public static int RoundOf(int n, int dayCount) => (n - 1) / dayCount + 1;
 
     /// <summary>멈춤 예약의 마지막 새 Day의 진도 (§2.6).</summary>
-    public static int LastNewDay(int dayCount, int stopAfterRound) => stopAfterRound * dayCount;
+    public static int LastNewDayProgress(int dayCount, int stopAfterRound) => stopAfterRound * dayCount;
 
     /// <summary>멈춤 예약의 마지막 복습("15일 후" 칸)의 진도. 이 진도를 넘으면 코스가 멈춘다 (§2.6).</summary>
-    public static int LastReview(int dayCount, int stopAfterRound) => LastNewDay(dayCount, stopAfterRound) + Offsets[^1];
+    public static int LastReviewProgress(int dayCount, int stopAfterRound) => LastNewDayProgress(dayCount, stopAfterRound) + Offsets[^1];
 
     /// <summary>
     /// 진도 N의 Day와 회차. 카드가 아직 없으면(DayCount 0) 1회차의 Day N으로 본다.
@@ -49,7 +49,7 @@ public static class Schedule
     public static (int Day, int Round) Locate(int n, int dayCount, int? stopAfterRound = null)
     {
         if (dayCount == 0) return (n, 1);
-        if (stopAfterRound is { } last) n = Math.Min(n, LastNewDay(dayCount, last));
+        if (stopAfterRound is { } last) n = Math.Min(n, LastNewDayProgress(dayCount, last));
         return (DayOf(n, dayCount), RoundOf(n, dayCount));
     }
 }

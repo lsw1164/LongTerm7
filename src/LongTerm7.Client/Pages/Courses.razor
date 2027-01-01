@@ -1,5 +1,6 @@
 @page "/courses"
 @inject ApiClient Api
+@inject SyncQueue Sync
 @inject CsvExporter Exporter
 
 <PageTitle>코스 - LongTerm7</PageTitle>
@@ -138,6 +139,7 @@
     {
         try
         {
+            await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 진도에 먼저 들어가게 (D13)
             _courses = await Api.GetCoursesAsync();
             _selected.IntersectWith(_courses.Select(s => s.Id));
         }
@@ -172,6 +174,7 @@
 
     private Task ChangeStopAsync(Func<Task<CourseDto>> change) => RunAsync(async () =>
     {
+        await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 바꾼 진도를 나중에 올리지 않게 (§2.6)
         Replace(await change());
         _stoppingId = null;
     });

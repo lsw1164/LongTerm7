@@ -70,7 +70,7 @@ public class ProgressTests
         Assert.Equal(32, Reserved(31, "2036-09-01", "2026-09-01", "2026-09-02", "2026-09-03"));
 
     [Fact]
-    public void Days_without_cards_before_the_last_new_day_do_not_pass() =>
-        // 진도 10의 칸(Day 10, 9, 8, 7, 4)에 카드가 없지만 아직 새 Day가 남았다
-        Assert.Equal(10, ProgressRule.CurrentUntilStop(10, "2026-09-01", [], "2026-09-20", stopAfterRound: 1, daysWithCards: new HashSet<int> { 1, 30 }));
+    public void Days_without_cards_before_the_last_new_day_also_pass() =>
+        // 진도 10~13의 칸에 카드가 없고, 14의 7일 후 칸(Day 1)에서 기다린다
+        Assert.Equal(14, ProgressRule.CurrentUntilStop(10, "2026-09-01", [], "2026-09-20", stopAfterRound: 1, daysWithCards: new HashSet<int> { 1, 30 }));
 }

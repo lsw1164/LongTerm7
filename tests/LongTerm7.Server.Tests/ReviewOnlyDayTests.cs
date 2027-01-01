@@ -2,7 +2,7 @@ using LongTerm7.Shared;
 
 namespace LongTerm7.Server.Tests;
 
-/// <summary>복습만 남은 기간에 복습할 카드가 없는 날 (docs/design.md §2.3, §2.6).</summary>
+/// <summary>멈춤을 예약한 코스에서 복습할 카드가 없는 날 (docs/design.md §2.3, §2.6).</summary>
 public sealed class ReviewOnlyDayTests : IDisposable
 {
     private readonly AppFactory _app = new();
@@ -66,6 +66,14 @@ public sealed class ReviewOnlyDayTests : IDisposable
         // 진도 34: 칸은 Day 28, 21, 6으로 있지만 카드가 없다
         var (client, id) = await ReservedCourse([1, 30], progress: 30);
         Assert.Equal([30, 31, 32, 33, 36, 43, 58], await StudyUntilStopped(client, id, from: 30, last: 58));
+    }
+
+    [Fact]
+    public async Task Course_reserved_before_a_long_run_of_empty_days_passes_them_and_stops()
+    {
+        // 진도 5: 칸은 Day 5, 4, 3, 2로 있지만 카드가 없고, 새 Day(20)는 아직 남았다
+        var (client, id) = await ReservedCourse([1, 20], progress: 1);
+        Assert.Equal([1, 2, 3, 4, 7, 14, 20, 21, 22, 23, 26, 29, 33, 48], await StudyUntilStopped(client, id, from: 1, last: 48));
     }
 
     [Fact]

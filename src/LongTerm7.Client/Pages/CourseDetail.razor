@@ -1,5 +1,6 @@
 @page "/courses/{Id:long}"
 @inject ApiClient Api
+@inject SyncQueue Sync
 @inject CsvExporter Exporter
 @inject BrowserInterop Browser
 @inject NavigationManager Nav
@@ -63,7 +64,7 @@ else
             <p class="hint" style="margin-top:10px">
                 @if (_course.StopPlan is { } plan)
                 {
-                    @($"진도는 공부한 날에만 1씩 오릅니다. {plan.AfterRound}회차의 마지막 Day({_course.DayCount})까지 한 뒤 남은 복습을 마치면 자동으로 멈춥니다.")
+                    @($"진도는 공부한 날과 복습할 카드가 없는 날에 1씩 오릅니다. {plan.AfterRound}회차의 마지막 Day({_course.DayCount})까지 한 뒤 남은 복습을 마치면 자동으로 멈춥니다.")
                 }
                 else
                 {
@@ -254,6 +255,7 @@ else
         _error = null;
         try
         {
+            await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 진도에 먼저 들어가게 (D13)
             SetCourse(await Api.GetCourseAsync(Id));
             _cards = await Api.GetCardsAsync(Id);
         }
@@ -366,6 +368,7 @@ else
 
     private Task ChangeStopAsync(Func<long, Task<CourseDto>> change) => RunAsync(async () =>
     {
+        await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 바꾼 진도를 나중에 올리지 않게 (§2.6)
         SetCourse(await change(Id));
         _stopping = false;
     });
@@ -373,6 +376,7 @@ else
     private Task SetProgressAsync() => RunAsync(async () =>
     {
         var progress = Math.Max(1, _progress);
+        await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 바꾼 진도를 나중에 올리지 않게 (§2.6)
         SetCourse(await Api.SetProgressAsync(Id, progress));
         _notice = $"오늘 진도를 {progress}(으)로 바꿨습니다.";
     });

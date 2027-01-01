@@ -195,6 +195,21 @@ try {
   check('study page explains the empty day', text.includes('복습만 남음 · 22일') && !text.includes('카드를 넣거나'), J(text));
   await page.shot(OUT + '04k-empty-day-study.png');
 
+  // 마지막 새 Day(20) 전의 빈 날: 진도 5의 칸은 Day 5, 4, 3, 2인데 카드가 없다
+  const gap = JSON.parse((await json('POST', '/api/courses', { name: '빈 Day 코스', dayCapacity: 100 })).body);
+  await api(`/api/courses/${gap.id}/import`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: 'day,korean,english\n1,하나,one\n20,스물,twenty' });
+  await json('POST', `/api/courses/${gap.id}/activate`, { startProgress: 5 });
+  await api(`/api/courses/${gap.id}/stop-after-round`, { method: 'POST' });
+  await page.goto(BASE + '/');
+  await page.waitFor(bodyHas('빈 Day 코스'));
+  text = await page.eval(`[...document.querySelectorAll('.today-card')].find(c => c.innerText.includes('빈 Day 코스')).innerText`);
+  check('home says an empty day before the last new day passes', text.includes('공부하지 않아도 내일로 넘어갑니다') && text.includes('DAY 005') && !text.includes('시작'), J(text));
+  await page.goto(`${BASE}/study/${gap.id}`);
+  await page.waitFor(bodyHas('오늘 복습할 카드가 없습니다'));
+  text = await page.eval(`document.querySelector('.study').innerText`);
+  check('study says an empty day before the last new day passes', text.includes('공부하지 않아도 내일로 넘어갑니다') && !text.includes('카드를 넣거나') && !text.includes('복습만 남음'), J(text));
+  await api(`/api/courses/${gap.id}`, { method: 'DELETE' });
+
   await onlyAt(31);
   const [lastCard] = (await onlyToday()).cards;
   await sync(lastCard.cardId, 'Good', 28);
@@ -285,6 +300,51 @@ try {
   check('stop choices fit on desktop list', (await page.eval('innerWidth')) === 1280 && await fits());
   await page.shot(OUT + '04h-stop-picker-list-desktop.png');
   await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+
+  // 3e. 이 기기에 남은 지난 날의 제출은 코스를 읽거나 진행을 바꾸기 전에 먼저 보낸다. 나중에 가면 바꾼 진도를 1 올려 Day 1을 건너뛴다
+  only = await reservedCourse();
+  const me = JSON.parse((await api('/api/auth/me')).body);
+  const [queuedCard] = JSON.parse((await api(`/api/courses/${only.id}/cards`)).body);
+  const leaveUnsent = (daysAgo) => page.eval(`(() => {
+    const at = new Date(Date.now() - ${daysAgo} * 86400000).toISOString();
+    const list = JSON.parse(localStorage.getItem('lt7.queue') ?? '[]');
+    list.push({ clientId: crypto.randomUUID(), userId: ${me.id}, courseId: ${only.id}, cardId: ${queuedCard.id}, text: 'late', submittedAt: at, studyDate: at.slice(0, 10), offset: null, grade: 'Good', sent: false });
+    localStorage.setItem('lt7.queue', JSON.stringify(list)); return true; })()`);
+  const unsent = () => page.eval(`JSON.parse(localStorage.getItem('lt7.queue') ?? '[]').filter(e => !e.sent).length`);
+  const onlyNow = async () => JSON.parse((await api(`/api/courses/${only.id}`)).body);
+  const onlyRow = rowOf('복습 코스');
+  await onlyAt(10);
+  await page.goto(BASE + '/settings');
+  await page.waitFor(`document.querySelector('.speech-settings')`);
+  await leaveUnsent(1);
+  await click('.nav a[href="courses"]');
+  await page.waitFor(bodyHas('복습 코스'));
+  check('course list sends unsent work before loading', (await rowText('복습 코스')).includes('복습만 남음 · 21일') && await unsent() === 0, await rowText('복습 코스'));
+  await leaveUnsent(2);
+  await page.eval(`(() => { [...${onlyRow}.querySelectorAll('button')].find(b => b.textContent.includes('진행 멈추기')).click(); return true; })()`);
+  await page.waitFor(`document.querySelector('.stop-picker')`);
+  await click('.stop-picker button', '예약 취소');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${onlyRow}.innerText.includes('(2회차)')`);
+  check('cancelling sends unsent work first so day 1 is not skipped', await unsent() === 0 && (await onlyNow()).progress === 4, J([await unsent(), (await onlyNow()).progress]));
+  await leaveUnsent(3);
+  await click('a.name', '복습 코스');
+  await page.waitFor(bodyHas('진도 바꾸기'));
+  check('course detail sends unsent work before loading', (await page.eval(`document.querySelector('.course-status').innerText`)).includes('DAY 002 (2회차)') && await unsent() === 0);
+  await leaveUnsent(4);
+  await setProgress(9);
+  await page.waitFor(bodyHas('오늘 진도를 9(으)로 바꿨습니다'));
+  check('changing progress sends unsent work first', await unsent() === 0 && (await onlyNow()).progress === 9, J([await unsent(), (await onlyNow()).progress]));
+
+  // 3f. 3회차로 예약한 뒤 Day가 3개에서 12개로 늘면 진도 9는 1회차다. 예약은 그대로 3회차까지다
+  await api(`/api/courses/${only.id}/stop-after-round`, { method: 'POST' });
+  await api(`/api/courses/${only.id}/import`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: 'day,korean,english\n12,열둘,twelve' });
+  await page.goto(BASE + '/courses');
+  await page.waitFor(bodyHas('복습 코스'));
+  check('reservation names its round when it is not the current one', (await rowText('복습 코스')).includes('진행 중, 오늘 DAY 009 · 3회차까지만'), await rowText('복습 코스'));
+  await page.goto(`${BASE}/courses/${only.id}`);
+  await page.waitFor(bodyHas('진도 바꾸기'));
+  check('reserved course explains that days without cards also count', (await page.eval(`document.querySelector('.hint').innerText`)).includes('복습할 카드가 없는 날'));
+  await api(`/api/courses/${only.id}`, { method: 'DELETE' });
 
   // 4. 오늘 화면
   await page.goto(BASE + '/');

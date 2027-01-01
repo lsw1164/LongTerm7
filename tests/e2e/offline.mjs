@@ -108,6 +108,16 @@ try {
     && await page.eval(`document.querySelector('button.grade[data-grade="Hard"]').getAttribute('aria-pressed') === 'true'`));
   check('history tags the unsent submission', await page.eval(`[...document.querySelectorAll('.history li')].some(li => li.innerText.includes('I write offline.') && li.querySelector('.pending-tag'))`));
 
+  // 5b. 대기가 남은 오프라인에서도 코스 목록은 열린다. 진행을 바꾸면 오류만 보이고 대기열은 그대로다
+  await page.goto(`${BASE}/courses`);
+  await page.waitFor(`document.querySelector('a.name')?.innerText.includes('오프라인 코스')`, 30000);
+  check('course list opens offline with work waiting', (await pending()).length === 2);
+  await page.eval(`(() => { [...document.querySelectorAll('button')].find(b => b.textContent.includes('진행 멈추기')).click(); return true; })()`);
+  await page.waitFor(`document.querySelector('.stop-picker')`);
+  await page.eval(`(() => { [...document.querySelectorAll('.stop-picker button')].find(b => b.textContent.includes('즉시 멈추기')).click(); return true; })()`);
+  await page.waitFor(bodyHas('서버에 연결하지 못했습니다'), 30000);
+  check('stopping offline fails with a message and keeps the queue', (await pending()).length === 2 && (await serverToday(course.id)).progress === 2);
+
   // 6. 다시 연결되면 뒤에서 보낸다. 2건 이상 쌓였던 것을 다 보냈을 때만 알린다 (다시 연결됐다는 알림은 없다).
   await page.setOffline(false);
   await page.waitFor(`!document.querySelector('.sync-badge')`, 30000);

@@ -26,9 +26,9 @@
     {
         <div class="card empty">
             <h1>오늘 복습할 카드가 없습니다</h1>
-            @if (ReviewOnly is { } plan)
+            @if (_course is { StopPlan: { } plan, DayCount: > 0 })
             {
-                <p class="muted">@_course.Name · @Format.ReviewOnly(plan)</p>
+                <p class="muted">@_course.Name@(plan.ReviewOnly ? $" · {Format.ReviewOnly(plan)}" : null)</p>
                 <p class="muted">공부하지 않아도 내일로 넘어갑니다.</p>
             }
             else
@@ -272,7 +272,7 @@
     private string NextDayText => _course switch
     {
         { StopPlan: { ReviewOnly: true, DaysLeft: <= 1 } } => "마지막 복습까지 마쳐서 내일 이 코스는 자동으로 멈춥니다.",
-        { StopPlan: { } plan } c when c.Progress >= Schedule.LastNewDay(c.DayCount, plan.AfterRound) => $"내일부터는 새 Day 없이 복습만 {plan.DaysLeft - 1}일 남습니다.",
+        { StopPlan: { } plan } c when c.Progress >= Schedule.LastNewDayProgress(c.DayCount, plan.AfterRound) => $"내일부터는 새 Day 없이 복습만 {plan.DaysLeft - 1}일 남습니다.",
         _ => "내일은 다음 Day가 열립니다.",
     };
 

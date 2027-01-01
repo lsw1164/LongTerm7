@@ -108,7 +108,7 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
     public async Task<string?> SetProgressAsync(Course course, int progress, string today, CancellationToken ct)
     {
         if (course.StopAfterRound is { } last && await LastDayAsync(course.Id, ct) is > 0 and var dayCount
-            && Schedule.LastReview(dayCount, last) is var end && progress > end)
+            && Schedule.LastReviewProgress(dayCount, last) is var end && progress > end)
             return $"{last}회차까지만 하도록 예약해서 진도를 {end}까지만 바꿀 수 있습니다. 더 나아가려면 예약을 먼저 취소하세요.";
         await SetAnchorAsync(course, progress, today, ct);
         return null;
@@ -152,8 +152,8 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
         if (await study.CurrentProgressAsync(course, dayCount, today, ct) is not { } n) return;
         if (course.StopAfterRound is not { } last) return;
         course.StopAfterRound = null;
-        var nextRound = Schedule.LastNewDay(dayCount, last) + 1;
-        await SetAnchorAsync(course, dayCount == 0 ? n : Math.Min(n, nextRound), today, ct);
+        var nextRoundStart = Schedule.LastNewDayProgress(dayCount, last) + 1;
+        await SetAnchorAsync(course, dayCount == 0 ? n : Math.Min(n, nextRoundStart), today, ct);
     }
 
     public async Task DeleteAsync(Course course, CancellationToken ct)
