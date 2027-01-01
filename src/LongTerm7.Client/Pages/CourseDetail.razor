@@ -57,7 +57,8 @@ else
             </form>
             @if (_stopping)
             {
-                <StopPicker Course="_course" Busy="_busy" OnStopNow="DeactivateAsync" OnStopAfterRound="StopAfterRoundAsync" OnClose="() => _stopping = false" />
+                <StopPicker Course="_course" Busy="_busy" OnStopNow="DeactivateAsync" OnStopAfterRound="StopAfterRoundAsync"
+                            OnCancelStop="CancelStopAsync" OnClose="() => _stopping = false" />
             }
             <p class="hint" style="margin-top:10px">
                 @if (_course.StopPlan is { } plan)
@@ -357,13 +358,15 @@ else
 
     private Task ActivateAsync() => RunAsync(async () => SetCourse(await Api.ActivateCourseAsync(Id, Math.Max(1, _progress))));
 
-    private Task DeactivateAsync() => StopAsync(Api.DeactivateCourseAsync);
+    private Task DeactivateAsync() => ChangeStopAsync(Api.DeactivateCourseAsync);
 
-    private Task StopAfterRoundAsync() => StopAsync(Api.StopAfterRoundAsync);
+    private Task StopAfterRoundAsync() => ChangeStopAsync(Api.StopAfterRoundAsync);
 
-    private Task StopAsync(Func<long, Task<CourseDto>> stop) => RunAsync(async () =>
+    private Task CancelStopAsync() => ChangeStopAsync(Api.CancelStopAsync);
+
+    private Task ChangeStopAsync(Func<long, Task<CourseDto>> change) => RunAsync(async () =>
     {
-        SetCourse(await stop(Id));
+        SetCourse(await change(Id));
         _stopping = false;
     });
 

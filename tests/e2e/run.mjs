@@ -112,6 +112,7 @@ try {
   const fits = () => page.eval(`document.documentElement.scrollWidth <= innerWidth`);
   const courseNow = async () => JSON.parse((await api(`/api/courses/${talk.id}`)).body);
   const THREE = J(['즉시 멈추기', '이번 회차 끝까지 하고 멈추기', '닫기']);
+  const RESERVED = J(['즉시 멈추기', '예약 취소', '닫기']);
   await openStop();
   check('course list offers two ways to stop, each explained',
     J(await stopChoices()) === THREE && await page.eval(`[...document.querySelectorAll('.stop-option span')].every(s => s.textContent.trim().length > 5)`), J(await stopChoices()));
@@ -126,6 +127,16 @@ try {
   check('course list shows the reservation', (await rowText(talk.name)).includes('진행 중, 오늘 DAY 001 · 이번 회차까지만')
     && !(await rowText(get.name)).includes('이번 회차까지만'), await rowText(talk.name));
   await page.fullShot(OUT + '04c-stop-reserved-list.png');
+  await openStop();
+  check('reserved course in the list can be cancelled', J(await stopChoices()) === RESERVED && await fits(), J(await stopChoices()));
+  await page.fullShot(OUT + '04c2-stop-cancel-list.png');
+  await click('.stop-picker button', '예약 취소');
+  await page.waitFor(`!document.querySelector('.stop-picker') && !${bodyHas('이번 회차까지만')}`);
+  check('cancelling before the last day keeps the progress', (await rowText(talk.name)).includes('진행 중, 오늘 DAY 001')
+    && (await courseNow()).progress === 1 && !(await courseNow()).stopPlan, await rowText(talk.name));
+  await openStop();
+  await click('.stop-picker button', '이번 회차 끝까지');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('이번 회차까지만')}`);
 
   // 3c. 새 Day가 끝나면(진도 4 > Day 3) 목록과 상세에 "복습만 남음"이 나오고, 오늘과 영작 화면도 열린다
   await api(`/api/courses/${talk.id}/progress`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: J({ progress: 4 }) });
@@ -148,7 +159,36 @@ try {
   await page.waitFor(bodyHas('진행 멈추기'));
   await click('button', '진행 멈추기');
   await page.waitFor(`document.querySelector('.stop-picker')`);
-  check('reserved course offers stopping now', J(await stopChoices()) === J(['즉시 멈추기', '닫기']), J(await stopChoices()));
+  for (const [width, mobile, shot] of [[1280, false, '04e2-stop-cancel-detail-desktop.png'], [390, true, '04e3-stop-cancel-detail.png']]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile });
+    await sleep(200);
+    check(`reserved course offers stopping now and cancelling at ${width}px`, J(await stopChoices()) === RESERVED && await fits(), J(await stopChoices()));
+    await page.shot(OUT + shot);
+  }
+  // 예약한 끝(Day 3 + 28 = 진도 31)을 넘는 진도는 거절하고, 취소하면 다음 회차 Day 1부터 시작한다
+  const setProgress = async (n) => {
+    await page.eval(`(() => { const input = document.querySelector('form.actions input[type=number]'); input.value = '${n}';
+      input.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    await click('button[type=submit]', '진도 바꾸기');
+  };
+  await setProgress(32);
+  await page.waitFor(bodyHas('예약을 먼저 취소하세요'));
+  const refused = await courseNow();
+  check('progress past the reserved end is refused with a hint', refused.progress === 4 && refused.stopPlan?.daysLeft === 28, J(refused.stopPlan));
+  await page.shot(OUT + '04e4-progress-refused.png');
+  await setProgress(10);
+  await page.waitFor(bodyHas('복습만 남음 · 22일'));
+  check('progress within the reserved end keeps the reservation', (await courseNow()).stopPlan?.afterRound === 1);
+  await click('.stop-picker button', '예약 취소');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('진행 중, 오늘 DAY 001 (2회차)')}`);
+  check('cancelling while only reviews are left starts the next round', (await courseNow()).progress === 4 && !(await courseNow()).stopPlan);
+
+  await click('button', '진행 멈추기');
+  await page.waitFor(`document.querySelector('.stop-picker')`);
+  await click('.stop-picker button', '이번 회차 끝까지');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('이번 회차까지만')}`);
+  await click('button', '진행 멈추기');
+  await page.waitFor(`document.querySelector('.stop-picker')`);
   await click('.stop-picker button', '즉시 멈추기');
   await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('시작 Day')}`);
   check('stop now stops the course', (await courseNow()).isActive === false);

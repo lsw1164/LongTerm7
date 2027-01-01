@@ -107,7 +107,7 @@
                     @if (_stoppingId == s.Id && s.IsActive)
                     {
                         <StopPicker Course="s" Busy="_busy" OnStopNow="() => DeactivateAsync(s)"
-                                    OnStopAfterRound="() => StopAfterRoundAsync(s)" OnClose="() => _stoppingId = null" />
+                                    OnStopAfterRound="() => StopAfterRoundAsync(s)" OnCancelStop="() => CancelStopAsync(s)" OnClose="() => _stoppingId = null" />
                     }
                 </li>
             }
@@ -164,13 +164,15 @@
         _activatingId = null;
     });
 
-    private Task DeactivateAsync(CourseDto s) => StopAsync(() => Api.DeactivateCourseAsync(s.Id));
+    private Task DeactivateAsync(CourseDto s) => ChangeStopAsync(() => Api.DeactivateCourseAsync(s.Id));
 
-    private Task StopAfterRoundAsync(CourseDto s) => StopAsync(() => Api.StopAfterRoundAsync(s.Id));
+    private Task StopAfterRoundAsync(CourseDto s) => ChangeStopAsync(() => Api.StopAfterRoundAsync(s.Id));
 
-    private Task StopAsync(Func<Task<CourseDto>> stop) => RunAsync(async () =>
+    private Task CancelStopAsync(CourseDto s) => ChangeStopAsync(() => Api.CancelStopAsync(s.Id));
+
+    private Task ChangeStopAsync(Func<Task<CourseDto>> change) => RunAsync(async () =>
     {
-        Replace(await stop());
+        Replace(await change());
         _stoppingId = null;
     });
 
