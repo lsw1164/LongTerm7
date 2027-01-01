@@ -24,14 +24,17 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
     /// <param name="progress">오늘의 진도. 진행 중이 아니면 null.</param>
     public static CourseDto ToDto(Course c, int cardCount, int dayCount, int? progress)
     {
-        (int Day, int Round)? at = progress is { } n ? Schedule.Locate(n, dayCount) : null;
-        return new CourseDto(c.Id, c.Name, c.DayCapacity, c.Direction, cardCount, dayCount, c.IsActive, progress, at?.Day, at?.Round, c.SortOrder);
+        (int Day, int Round)? at = progress is { } n ? Schedule.Locate(n, dayCount, c.StopAfterRound) : null;
+        return new CourseDto(c.Id, c.Name, c.DayCapacity, c.Direction, cardCount, dayCount, c.IsActive, progress, at?.Day, at?.Round, c.SortOrder,
+            progress is { } p ? StudyService.StopPlanOf(c, p, dayCount) : null);
     }
 
     public async Task<CourseDto> ToDtoAsync(Course c, string today, CancellationToken ct)
     {
         var count = await db.Cards.CountAsync(card => card.CourseId == c.Id, ct);
-        return ToDto(c, count, await LastDayAsync(c.Id, ct), await study.CurrentProgressAsync(c, today, ct));
+        var dayCount = await LastDayAsync(c.Id, ct);
+        var progress = await study.CurrentProgressAsync(c, dayCount, today, ct); // 여기서 코스가 멈출 수 있으므로 DTO보다 먼저 구한다
+        return ToDto(c, count, dayCount, progress);
     }
 
     public async Task<List<CourseDto>> ListAsync(long userId, string today, CancellationToken ct)
@@ -41,7 +44,7 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
             .Select(c => new { Course = c, Count = c.Cards.Count, LastDay = c.Cards.Max(card => (int?)card.Day) ?? 0 })
             .ToListAsync(ct);
         var result = new List<CourseDto>(rows.Count);
-        foreach (var r in rows) result.Add(ToDto(r.Course, r.Count, r.LastDay, await study.CurrentProgressAsync(r.Course, today, ct)));
+        foreach (var r in rows) result.Add(ToDto(r.Course, r.Count, r.LastDay, await study.CurrentProgressAsync(r.Course, r.LastDay, today, ct)));
         return result;
     }
 
@@ -94,7 +97,14 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>진행을 켜거나 오늘의 진도를 고친다: 기준점 = {progress, 오늘}.</summary>
+    /// <summary>진행을 켠다. 예전 멈춤 예약은 지운다 (§2.6).</summary>
+    public Task ActivateAsync(Course course, int startProgress, string today, CancellationToken ct)
+    {
+        course.StopAfterRound = null;
+        return SetAnchorAsync(course, startProgress, today, ct);
+    }
+
+    /// <summary>오늘의 진도를 정한다: 기준점 = {progress, 오늘}. 멈춤 예약은 그대로 둔다.</summary>
     public async Task SetAnchorAsync(Course course, int progress, string today, CancellationToken ct)
     {
         course.IsActive = true;
@@ -104,11 +114,22 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
         await db.SaveChangesAsync(ct);
     }
 
-    public async Task DeactivateAsync(Course course, CancellationToken ct)
+    public Task DeactivateAsync(Course course, CancellationToken ct) => study.StopAsync(course, ct);
+
+    /// <summary>
+    /// 지금 회차까지만 하고 멈추도록 예약한다 (§2.6). 할 수 없으면 이유를 돌려준다.
+    /// 이미 예약했으면 그대로 둔다. 복습만 남은 기간의 진도로 다시 구하면 다음 회차가 되기 때문이다.
+    /// </summary>
+    public async Task<string?> ReserveStopAsync(Course course, string today, CancellationToken ct)
     {
-        course.IsActive = false;
+        var dayCount = await LastDayAsync(course.Id, ct);
+        if (await study.CurrentProgressAsync(course, dayCount, today, ct) is not { } n) return "진행 중인 코스만 멈춤을 예약할 수 있습니다.";
+        if (dayCount == 0) return "카드가 없는 코스는 멈춤을 예약할 수 없습니다.";
+        if (course.StopAfterRound is not null) return null;
+        course.StopAfterRound = Schedule.RoundOf(n, dayCount);
         course.UpdatedAt = Now;
         await db.SaveChangesAsync(ct);
+        return null;
     }
 
     public async Task DeleteAsync(Course course, CancellationToken ct)

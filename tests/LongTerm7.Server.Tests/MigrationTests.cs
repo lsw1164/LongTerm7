@@ -122,6 +122,24 @@ public sealed class MigrationTests : IDisposable
         Assert.DoesNotContain(Guid.Empty, ids);
     }
 
+    [Fact]
+    public async Task Stop_after_round_leaves_existing_courses_without_a_reservation()
+    {
+        await using var db = Open();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(Migration(db, "_SubmissionClientId"));
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO "Users" ("Id","Subject","Email","Name","TimeZone","RolloverHour","CreatedAt") VALUES (1,'dev:a','a@test.dev','A','Asia/Seoul',4,'2026-10-01');
+            INSERT INTO "Courses" ("Id","UserId","Name","DayCapacity","Direction","IsActive","AnchorProgress","AnchorDate","SortOrder","CreatedAt","UpdatedAt")
+                VALUES (1,1,'c',100,0,1,93,'2026-10-17',1,'2026-10-01','2026-10-01');
+            """);
+
+        await migrator.MigrateAsync();
+
+        var course = await db.Courses.SingleAsync();
+        Assert.Equal((true, 93, "2026-10-17", null), (course.IsActive, course.AnchorProgress, course.AnchorDate, course.StopAfterRound));
+    }
+
     /// <summary>DaysAsUnits 스키마(Sections, Items)에 Section 1개, Item 3개, Item 2의 제출 1개를 넣는다.</summary>
     private static Task SeedDaysAsUnitsAsync(DbContext db) =>
         db.Database.ExecuteSqlRawAsync("""

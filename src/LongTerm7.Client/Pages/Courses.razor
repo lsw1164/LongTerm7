@@ -74,9 +74,9 @@
                             {
                                 <span class="dir-tag">@CardSides.Label(s.Direction)</span>
                             }
-                            @if (s.IsActive && s.Day is { } day)
+                            @if (Format.CourseStatus(s) is { } status)
                             {
-                                <span class="on num">진행 중, 오늘 @Format.Day(day)@(s.Round >= 2 ? $" ({s.Round}회차)" : null)</span>
+                                <span class="on num">@status</span>
                             }
                         </div>
                         @if (_activatingId == s.Id)
@@ -94,7 +94,8 @@
                     <div class="actions">
                         @if (s.IsActive)
                         {
-                            <button type="button" class="btn" disabled="@_busy" @onclick="() => DeactivateAsync(s)">진행 멈추기</button>
+                            <button type="button" class="btn" aria-expanded="@(_stoppingId == s.Id ? "true" : "false")" disabled="@_busy"
+                                    @onclick="() => _stoppingId = _stoppingId == s.Id ? null : s.Id">진행 멈추기</button>
                         }
                         else if (_activatingId != s.Id)
                         {
@@ -103,6 +104,11 @@
                                     @onclick="() => { _activatingId = s.Id; _startDay = 1; }">진행 시작</button>
                         }
                     </div>
+                    @if (_stoppingId == s.Id && s.IsActive)
+                    {
+                        <StopPicker Course="s" Busy="_busy" OnStopNow="() => DeactivateAsync(s)"
+                                    OnStopAfterRound="() => StopAfterRoundAsync(s)" OnClose="() => _stoppingId = null" />
+                    }
                 </li>
             }
         </ul>
@@ -121,6 +127,7 @@
     private int _dayCapacity = CourseDefaults.DayCapacity;
     private CardDirection _direction = CardDirection.KoreanToEnglish;
     private long? _activatingId;
+    private long? _stoppingId; // 멈추는 방법을 펼친 코스
     private int _startDay = 1;
     private bool _busy;
     private string? _error;
@@ -157,7 +164,15 @@
         _activatingId = null;
     });
 
-    private Task DeactivateAsync(CourseDto s) => RunAsync(async () => Replace(await Api.DeactivateCourseAsync(s.Id)));
+    private Task DeactivateAsync(CourseDto s) => StopAsync(() => Api.DeactivateCourseAsync(s.Id));
+
+    private Task StopAfterRoundAsync(CourseDto s) => StopAsync(() => Api.StopAfterRoundAsync(s.Id));
+
+    private Task StopAsync(Func<Task<CourseDto>> stop) => RunAsync(async () =>
+    {
+        Replace(await stop());
+        _stoppingId = null;
+    });
 
     private void Replace(CourseDto updated)
     {

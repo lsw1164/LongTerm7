@@ -752,6 +752,35 @@ nav.jump .mark { color: var(--teal-text); font-weight: 700; }
 .row .meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); margin-top: 2px; }
 .row .meta .on { color: var(--teal-text); font-weight: 700; }
 
+/* 진행 멈추는 방법 고르기. 목록에서는 행 아래에 전체 폭으로 펼친다. */
+.stop-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+    gap: 8px;
+    margin-top: 12px;
+}
+.row > .stop-picker { grid-column: 1 / -1; margin-top: 0; }
+.stop-option {
+    display: grid;
+    gap: 2px;
+    align-content: start;
+    padding: 10px 14px;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.stop-option b { font-size: var(--fs-sm); font-weight: 700; }
+.stop-option span { font-size: var(--fs-xs); color: var(--muted); }
+.stop-option:hover { border-color: var(--ink); }
+.stop-option:disabled { opacity: .45; cursor: not-allowed; }
+.stop-picker > .btn { grid-column: 1 / -1; justify-self: start; }
+
+.course-status { margin-bottom: 12px; color: var(--teal-text); font-size: var(--fs-sm); font-weight: 700; }
+
 .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 
 .items { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

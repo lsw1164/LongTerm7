@@ -23,7 +23,7 @@ public enum CardDirection
 
 /// <summary>
 /// Progress는 진도(N)다. 진행 중일 때만 있고, 회차를 넘어 계속 커진다 (예: 108).
-/// Day와 Round는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. DayCount는 카드가 있는 마지막 Day 번호(한 회차의 길이)다.
+/// Day와 Round는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. 멈춤 예약으로 복습만 남았으면 예약한 회차의 마지막 Day다. DayCount는 카드가 있는 마지막 Day 번호(한 회차의 길이)다.
 /// </summary>
 public sealed record CourseDto(
     long Id,
@@ -36,7 +36,14 @@ public sealed record CourseDto(
     int? Progress,
     int? Day,
     int? Round,
-    int SortOrder);
+    int SortOrder,
+    StopPlanDto? StopPlan = null);
+
+/// <summary>
+/// 멈춤 예약 (§2.6): AfterRound 회차를 마치고 남은 복습까지 끝나면 코스가 멈춘다. 예약이 없으면 이 값 대신 null이 온다.
+/// ReviewOnly는 새 Day가 끝나고 복습만 남았는지, DaysLeft는 오늘을 포함해 남은 공부일 수다. 카드가 없으면 끝을 알 수 없어서 DaysLeft가 0이다.
+/// </summary>
+public sealed record StopPlanDto(int AfterRound, bool ReviewOnly, int DaysLeft);
 
 public sealed record UpsertCourseRequest(
     string Name,
@@ -63,7 +70,7 @@ public sealed record TodayDto(string Today, IReadOnlyList<TodayCourseDto> Course
 
 /// <summary>
 /// Today는 이 세트의 학습일(YYYY-MM-DD)이다. 기기는 지금 학습일과 비교해서 어제 세트인지 안다 (D13).
-/// Progress는 오늘의 진도, Day와 Round는 오늘 새로 배우는 Day와 회차다.
+/// Progress는 오늘의 진도, Day와 Round는 오늘 새로 배우는 Day와 회차다. 복습만 남았으면(StopPlan.ReviewOnly) 예약한 회차의 마지막 Day다.
 /// Done과 Total은 7차 세트(Slots)만 센다. 보강은 ReinforceDone/ReinforceTotal로 따로 센다.
 /// ReinforceBacklog는 오늘 복습할 때가 됐지만 하루 상한(CourseDefaults.MaxReinforcePerDay)에 걸려 내일 이후로 넘어간 보강 카드 수다.
 /// Cards는 7차 카드 다음에 보강 카드(StudyCardDto.Reinforce)가 온다.
@@ -83,7 +90,8 @@ public sealed record TodayCourseDto(
     IReadOnlyList<StudyCardDto> Cards,
     int ReinforceDone,
     int ReinforceTotal,
-    int ReinforceBacklog);
+    int ReinforceBacklog,
+    StopPlanDto? StopPlan = null);
 
 /// <summary>오늘 세트의 칸 하나. Label은 "0일차" … "15일 후".</summary>
 public sealed record SlotDto(string Label, int Offset, int Day, int Round, int Done, int Total);

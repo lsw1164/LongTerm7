@@ -76,4 +76,41 @@ public class ScheduleTests
     {
         Assert.Equal(expected, Schedule.DayOf(n, dayCount));
     }
+
+    // 이번 회차까지만 (§2.6): 마지막 새 Day(회차 × 100)를 넘는 칸은 없다
+    [Theory]
+    [InlineData(93, 1, new[] { 93, 92, 91, 90, 87, 80, 65 })]
+    [InlineData(100, 1, new[] { 100, 99, 98, 97, 94, 87, 72 })]
+    [InlineData(101, 1, new[] { 100, 99, 98, 95, 88, 73 })]
+    [InlineData(107, 1, new[] { 94, 79 })]
+    [InlineData(113, 1, new[] { 100, 85 })]
+    [InlineData(114, 1, new[] { 86 })]
+    [InlineData(128, 1, new[] { 100 })]
+    [InlineData(129, 1, new int[0])]
+    [InlineData(101, 2, new[] { 1, 100, 99, 98, 95, 88, 73 })]
+    [InlineData(228, 2, new[] { 100 })]
+    public void Slots_after_the_last_round_keep_only_reviews(int n, int stopAfterRound, int[] expectedDays)
+    {
+        Assert.Equal(expectedDays, Schedule.Slots(n, 100, stopAfterRound).Select(s => s.Day));
+    }
+
+    [Fact]
+    public void Short_course_keeps_the_last_review_of_its_last_day()
+    {
+        // DayCount 5, 1회차까지만. N 8: x = 8,7,6,5,2 → 5(3일차), 2(3일 후)
+        Assert.Equal([("3일차", 5), ("3일 후", 2)], Schedule.Slots(8, 5, 1).Select(s => (s.Label, s.Day)));
+        Assert.Empty(Schedule.Slots(19, 5, 1)); // 7일 후와 15일 후 사이에는 볼 Day가 없다
+        Assert.Equal([("15일 후", 5)], Schedule.Slots(33, 5, 1).Select(s => (s.Label, s.Day)));
+    }
+
+    [Theory]
+    [InlineData(93, 1, 93, 1)]
+    [InlineData(101, 1, 100, 1)]
+    [InlineData(128, 1, 100, 1)]
+    [InlineData(150, 2, 50, 2)]
+    [InlineData(201, 2, 100, 2)]
+    public void Locate_stays_on_the_last_day_of_the_last_round(int n, int stopAfterRound, int day, int round)
+    {
+        Assert.Equal((day, round), Schedule.Locate(n, 100, stopAfterRound));
+    }
 }

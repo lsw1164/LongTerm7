@@ -10,7 +10,8 @@ public static class Schedule
     public static readonly IReadOnlyList<string> Labels = ["0일차", "1일차", "2일차", "3일차", "3일 후", "7일 후", "15일 후"];
 
     /// <summary>N의 오늘 세트. x = N − offset이 1보다 작은 칸은 없고, 같은 Day가 다시 나오면 앞 칸만 남긴다.</summary>
-    public static IReadOnlyList<ScheduleSlot> Slots(int n, int dayCount)
+    /// <param name="stopAfterRound">멈춤 예약(§2.6)이 있으면 그 회차. 그 회차의 마지막 새 Day를 넘는 칸은 뺀다.</param>
+    public static IReadOnlyList<ScheduleSlot> Slots(int n, int dayCount, int? stopAfterRound = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(n, 1);
         ArgumentOutOfRangeException.ThrowIfNegative(dayCount);
@@ -22,6 +23,7 @@ public static class Schedule
         {
             var x = n - Offsets[i];
             if (x < 1) continue;
+            if (stopAfterRound is { } last && x > LastNewDay(dayCount, last)) continue;
             var day = DayOf(x, dayCount);
             if (seen.Add(day)) slots.Add(new ScheduleSlot(Labels[i], Offsets[i], day, RoundOf(x, dayCount)));
         }
@@ -34,7 +36,20 @@ public static class Schedule
     /// <summary>회차: floor((N − 1) / DayCount) + 1</summary>
     public static int RoundOf(int n, int dayCount) => (n - 1) / dayCount + 1;
 
-    /// <summary>진도 N의 Day와 회차. 카드가 아직 없으면(DayCount 0) 1회차의 Day N으로 본다.</summary>
-    public static (int Day, int Round) Locate(int n, int dayCount) =>
-        dayCount == 0 ? (n, 1) : (DayOf(n, dayCount), RoundOf(n, dayCount));
+    /// <summary>멈춤 예약의 마지막 새 Day의 진도 (§2.6).</summary>
+    public static int LastNewDay(int dayCount, int stopAfterRound) => stopAfterRound * dayCount;
+
+    /// <summary>멈춤 예약의 마지막 복습("15일 후" 칸)의 진도. 이 진도를 넘으면 코스가 멈춘다 (§2.6).</summary>
+    public static int LastReview(int dayCount, int stopAfterRound) => LastNewDay(dayCount, stopAfterRound) + Offsets[^1];
+
+    /// <summary>
+    /// 진도 N의 Day와 회차. 카드가 아직 없으면(DayCount 0) 1회차의 Day N으로 본다.
+    /// 멈춤 예약이 있고 복습만 남았으면 다음 회차가 아니라 예약한 회차의 마지막 Day다.
+    /// </summary>
+    public static (int Day, int Round) Locate(int n, int dayCount, int? stopAfterRound = null)
+    {
+        if (dayCount == 0) return (n, 1);
+        if (stopAfterRound is { } last) n = Math.Min(n, LastNewDay(dayCount, last));
+        return (DayOf(n, dayCount), RoundOf(n, dayCount));
+    }
 }

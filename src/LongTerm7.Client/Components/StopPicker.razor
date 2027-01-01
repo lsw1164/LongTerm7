@@ -1,0 +1,38 @@
+@* 진행을 멈추는 방법 고르기 (docs/design.md §2.6). 코스 목록과 코스 상세가 같이 쓴다. 여닫기와 API 호출은 쓰는 쪽이 한다. *@
+
+<div class="stop-picker" role="group" aria-label="@Course.Name 진행 멈추기">
+    <button type="button" class="stop-option" disabled="@Busy" @onclick="OnStopNow">
+        <b>즉시 멈추기</b>
+        <span>바로 오늘 화면에서 사라집니다.@(Course.StopPlan is null ? null : " 예약도 지웁니다.")</span>
+    </button>
+    @if (Course.StopPlan is null)
+    {
+        <button type="button" class="stop-option" disabled="@(Busy || Course.CardCount == 0)" @onclick="OnStopAfterRound">
+            <b>이번 회차 끝까지 하고 멈추기</b>
+            <span>
+                @if (Course.CardCount == 0)
+                {
+                    @:카드를 먼저 넣으면 고를 수 있습니다.
+                }
+                else
+                {
+                    @:@Format.Day(Course.DayCount)까지 평소처럼 하고, 남은 복습을 마치면 자동으로 멈춥니다.
+                }
+            </span>
+        </button>
+    }
+    <button type="button" class="btn btn-quiet" @onclick="OnClose">닫기</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public CourseDto Course { get; set; } = null!;
+
+    [Parameter] public bool Busy { get; set; }
+
+    [Parameter] public EventCallback OnStopNow { get; set; }
+
+    [Parameter] public EventCallback OnStopAfterRound { get; set; }
+
+    /// <summary>고르지 않고 닫는다.</summary>
+    [Parameter] public EventCallback OnClose { get; set; }
+}

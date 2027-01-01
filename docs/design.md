@@ -33,9 +33,11 @@
 - **Card (카드, 세는 단위 "장")**: Day를 이루는 문장 또는 단어 하나. 한국어(`Korean`), 영어(`English`), 메모(`Note`). `Day`와 Day 안 순서 `Position`(1..n, 빈틈 없음)을 가진다.
 - **출제 방향 (`Direction`)**: 코스 설정. `KoreanToEnglish`(한→영, 기본)는 한국어를 보여 주고 영어를 쓴다. `EnglishToKorean`(영→한)은 반대다. JSON에는 이름 문자열로 나간다.
 - **진행 중 코스**: 사용자가 "진행"을 켠 코스. 오늘 복습 화면에 나온다.
+- **멈춤 예약 (`StopAfterRound`, `StopPlan`)**: 이번 회차 끝까지 하고 멈추기 (§2.6). 즉시 멈추기와 달리 예약한 회차의 마지막 Day와 그 복습까지 마친 뒤 자동으로 멈춘다.
+  - **복습만 남음 (`ReviewOnly`)**: 예약한 회차의 마지막 새 Day를 지나 새 Day 없이 복습만 나오는 기간.
 - **진도 (Progress, N)**: 진행 중 코스가 지금까지 나아간 날 수. 1부터 시작하고 회차가 넘어가도 계속 커진다 (예: 101).
   - API의 `CourseDto.Progress`, `TodayCourseDto.Progress`, `SetProgressRequest.Progress`, `ActivateCourseRequest.StartProgress`가 진도다.
-  - `CourseDto.Day`/`Round`, `TodayCourseDto.Day`/`Round`는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. 카드가 아직 없으면 1회차 Day N으로 본다.
+  - `CourseDto.Day`/`Round`, `TodayCourseDto.Day`/`Round`는 진도를 한 회차 안의 Day와 회차로 나눈 값이다. 카드가 아직 없으면 1회차 Day N으로 본다. 복습만 남았으면 예약한 회차의 마지막 Day다.
   - `SlotDto.Day`, `StudyCardDto.Day`, `CardDto.Day`도 한 회차 안의 Day(1..DayCount)다.
 - **Submission (제출)**: 사용자가 카드에 제출한 답. 추천 답안을 본 뒤 매긴 **채점(Grade)**을 함께 가진다: 다시(Again), 어려움(Hard), 보통(Good), 쉬움(Easy).
 - **Draft (작성 중인 문장)**: 입력창에 쓰고 있고 아직 제출하지 않은 문장. 제출해야 Submission이 된다.
@@ -113,12 +115,26 @@ DayCount = 100일 때 (review-buddy §3.1과 같다):
 - 한계: Day가 28개 이하인 코스는 같은 Day가 앞 칸과 겹쳐 15일 후 칸이 빠질 수 있다. 그런 날에는 보강에 들어오지 않는다.
 - 채점과 offset이 없는 예전 제출은 보강에 쓰지 않는다.
 
+### 2.6 멈춤 예약
+
+- 진행을 멈추는 방법은 둘이다. **즉시 멈추기**는 바로 진행을 끄고, **이번 회차 끝까지 하고 멈추기**는 멈춤을 예약한다.
+- 예약은 "몇 회차까지"(`StopAfterRound`)로 저장한다. 끝나는 진도는 저장하지 않고 늘 계산하므로, 예약한 뒤 `DayCount`가 바뀌면 끝도 따라 바뀐다.
+  - 마지막 새 Day의 진도 = `StopAfterRound` × `DayCount`.
+  - 마지막 복습의 진도 = 그 값 + 28 (가장 큰 offset). 마지막 Day까지 모두 "15일 후" 복습을 받는다.
+  - 남은 공부일 수(`DaysLeft`) = 마지막 복습의 진도 − 진도 + 1 (오늘 포함). 쉰 날에는 진도가 오르지 않으므로 끝도 밀린다.
+- 오늘 세트에서 마지막 새 Day를 넘는 칸(`x` > 마지막 새 Day의 진도)은 뺀다. 나머지 규칙과 보강은 그대로다.
+- `DayCount` 100, 1회차 예약: 진도 100까지 새 Day가 나오고, 101~128은 복습만 나오며, 129가 되면 멈춘다.
+- 자동 멈춤은 별도 작업 없이 오늘의 진도를 구할 때 처리한다. 마지막 복습의 진도를 넘었으면 진행을 끄고 예약을 지운다. 늦게 온 제출이 기준 진도를 올릴 수 있으므로 기준점이 이미 오늘이어도 확인한다.
+- 예약은 지금 회차로 한다. 이미 예약했으면 아무것도 바꾸지 않는다. 복습만 남은 기간의 진도로 회차를 다시 구하면 다음 회차가 되기 때문이다.
+- 진행 시작과 즉시 멈추기는 예약을 지운다. 진도 바꾸기는 예약을 그대로 둔다.
+- 카드를 모두 지워 `DayCount`가 0이면 끝을 알 수 없으므로 멈추지 않는다.
+
 ## 3. 데이터 모델 (EF Core)
 
 | 테이블 | 열 |
 |---|---|
 | Users | Id, Subject (unique, `google:{sub}` 또는 개발용 `dev:{email}`), Email, Name, PictureUrl, TimeZone, RolloverHour, CreatedAt |
-| Courses | Id, UserId → Users, Name, DayCapacity, Direction (int, 0 = 한→영), IsActive, AnchorProgress?, AnchorDate?, SortOrder, CreatedAt, UpdatedAt |
+| Courses | Id, UserId → Users, Name, DayCapacity, Direction (int, 0 = 한→영), IsActive, AnchorProgress?, AnchorDate?, StopAfterRound? (멈춤 예약, 없으면 null), SortOrder, CreatedAt, UpdatedAt |
 | Cards | Id, CourseId → Courses (cascade), Day, Position (Day 안 순서), Korean, English, Note?, CreatedAt, UpdatedAt. index (CourseId, Day, Position). 순서를 다시 매기는 동안 잠깐 겹칠 수 있어서 unique로 두지 않는다 |
 | Submissions | Id, ClientId (기기가 만든 Guid), UserId, CardId → Cards (cascade), CourseId, Text, SubmittedAt, StudyDate, Grade? (1 다시..4 쉬움), ScheduleOffset? (제출한 날의 7차 칸). index (CardId, Id), (CourseId, StudyDate), unique (UserId, ClientId) |
 | DataProtectionKeys | EF Core Data Protection 기본 테이블 |
@@ -170,8 +186,11 @@ DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려�
 | PUT | `/api/courses/{id}` | `UpsertCourseRequest` → `CourseDto` |
 | DELETE | `/api/courses/{id}` | → 204 |
 | POST | `/api/courses/{id}/activate` | `ActivateCourseRequest` → `CourseDto` |
-| POST | `/api/courses/{id}/deactivate` | → `CourseDto` |
+| POST | `/api/courses/{id}/deactivate` | → `CourseDto`. 즉시 멈추기. 멈춤 예약도 지운다 |
+| POST | `/api/courses/{id}/stop-after-round` | → `CourseDto`. 이번 회차 끝까지 하고 멈추기 (§2.6). 이미 예약했으면 그대로 둔다. 진행 중이 아니거나 카드가 없으면 400 |
 | PUT | `/api/courses/{id}/progress` | `SetProgressRequest` → `CourseDto` (오늘의 진도를 바꾼다) |
+
+- `CourseDto.StopPlan`과 `TodayCourseDto.StopPlan`은 멈춤 예약이다: `afterRound`(예약한 회차), `reviewOnly`(복습만 남았는지), `daysLeft`(오늘을 포함해 남은 공부일 수). 예약이 없으면 null이고, 이 값이 없는 예전 캐시 응답도 null로 읽는다.
 
 ### Card
 
@@ -187,8 +206,8 @@ DTO는 `LongTerm7.Shared`에 있다. 로그인하지 않았으면 401을 돌려�
 
 | Method | Path | 요청 → 응답 |
 |---|---|---|
-| GET | `/api/today` | → `TodayDto` (진행 중 코스 전부) |
-| GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽, `answer`는 추천 답안) |
+| GET | `/api/today` | → `TodayDto` (진행 중 코스 전부. 멈춤 예약이 끝나 방금 멈춘 코스는 빠진다) |
+| GET | `/api/courses/{id}/today` | → `TodayCourseDto` (오늘 세트 카드 포함. `prompt`는 출제 방향에 따른 문제 쪽, `answer`는 추천 답안). 진행 중이 아니면 400 |
 | POST | `/api/sync` | `SyncRequest` → `SubmissionDto`. 제출 하나와 그 채점 (D13). 제출과 채점은 이 경로로만 받는다 |
 | GET | `/api/cards/{id}/submissions?before={id}&limit=10` | → `SubmissionPageDto`. 최신순. `nextBefore`가 null이면 끝이다 |
 
@@ -247,6 +266,8 @@ studianreview의 영작 흐름을 따른다.
     - 음성을 지원하지 않는 브라우저에서는 스피커 아이콘, R 안내, 따라 말하기 안내가 나오지 않는다.
     - 자동으로 고르는 음성은 Apple의 장난 음성(Albert 등)을 뺀다. 시스템 음성이 영어가 아닌 Mac의 Chrome에서는 영어 음성이 이름순으로 와서 그런 음성이 맨 앞에 온다.
 - **코스 목록 (`/courses`)**: 추가(이름, Day 수, 출제 방향), 진행 켜기/끄기, 여러 코스 CSV 내보내기/가져오기.
+  - "진행 멈추기"를 누르면 그 자리에서 "즉시 멈추기 / 이번 회차 끝까지 하고 멈추기 / 닫기"가 설명과 함께 펼쳐진다 (§2.6, `StopPicker`). 코스 상세도 같은 것을 쓴다. 예약한 뒤에는 "즉시 멈추기 / 닫기"다.
+  - 예약한 코스는 `진행 중, 오늘 DAY 093 (2회차) · 이번 회차까지만`, 새 Day가 끝나면 `복습만 남음 · 28일`로 나온다.
 - **코스 상세 (`/courses/{id}`)**: 설정(이름, Day 수, 출제 방향, 오늘 진도), Day별로 묶은 카드 목록(추가/수정/삭제, Day 사이 옮기기), CSV 내보내기/가져오기(append/replace).
 - **카드 기록 (`/cards/{id}`)**: 카드 내용과 제출 기록 (무한 스크롤). 제출마다 채점이 표시된다.
 - **설정 (`/settings`)**: 학습일 기준(시간대, 하루가 바뀌는 시각)은 서버에 저장한다. 영어 음성(음성, 속도 보통/느리게, 자동 재생, 들어 보기)은 이 기기의 localStorage(`lt7.tts.voice`, `lt7.tts.rate`, `lt7.tts.auto`)에 저장하고 바꾸면 바로 적용한다. 자동 재생은 기본으로 꺼져 있다.

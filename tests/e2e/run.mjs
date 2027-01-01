@@ -101,6 +101,77 @@ try {
   check('activated courses with chosen start progress', true);
   await page.fullShot(OUT + '04-courses-active.png');
 
+  // 3b. 멈추는 방법 고르기: 목록에서 펼치고, 고르지 않고 닫고, 이번 회차 끝까지로 예약한다
+  const rowOf = (name) => `[...document.querySelectorAll('a.name')].find(a => a.textContent.trim() === ${J(name)}).closest('li.row')`;
+  const rowText = (name) => page.eval(`${rowOf(name)}.innerText`);
+  const openStop = async () => {
+    await page.eval(`(() => { [...${rowOf(talk.name)}.querySelectorAll('button')].find(b => b.textContent.includes('진행 멈추기')).click(); return true; })()`);
+    await page.waitFor(`document.querySelector('.stop-picker')`);
+  };
+  const stopChoices = () => page.eval(`[...document.querySelectorAll('.stop-picker button')].map(b => (b.querySelector('b') ?? b).textContent.trim())`);
+  const fits = () => page.eval(`document.documentElement.scrollWidth <= innerWidth`);
+  const courseNow = async () => JSON.parse((await api(`/api/courses/${talk.id}`)).body);
+  const THREE = J(['즉시 멈추기', '이번 회차 끝까지 하고 멈추기', '닫기']);
+  await openStop();
+  check('course list offers two ways to stop, each explained',
+    J(await stopChoices()) === THREE && await page.eval(`[...document.querySelectorAll('.stop-option span')].every(s => s.textContent.trim().length > 5)`), J(await stopChoices()));
+  check('stop choices fit on mobile', await fits());
+  await page.fullShot(OUT + '04b-stop-picker-list.png');
+  await click('.stop-picker button', '닫기');
+  await page.waitFor(`!document.querySelector('.stop-picker')`);
+  check('closing the stop choices changes nothing', (await courseNow()).isActive && !(await courseNow()).stopPlan);
+  await openStop();
+  await click('.stop-picker button', '이번 회차 끝까지');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('이번 회차까지만')}`);
+  check('course list shows the reservation', (await rowText(talk.name)).includes('진행 중, 오늘 DAY 001 · 이번 회차까지만')
+    && !(await rowText(get.name)).includes('이번 회차까지만'), await rowText(talk.name));
+  await page.fullShot(OUT + '04c-stop-reserved-list.png');
+
+  // 3c. 새 Day가 끝나면(진도 4 > Day 3) 목록과 상세에 "복습만 남음"이 나오고, 오늘과 영작 화면도 열린다
+  await api(`/api/courses/${talk.id}/progress`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: J({ progress: 4 }) });
+  await page.goto(BASE + '/courses');
+  await page.waitFor(bodyHas('복습만 남음 · 28일'));
+  check('course list shows only reviews are left', !(await rowText(talk.name)).includes('오늘 DAY'), await rowText(talk.name));
+  await page.goto(`${BASE}/courses/${talk.id}`);
+  await page.waitFor(bodyHas('복습만 남음 · 28일'));
+  check('course detail stays on the last day of the round', (await page.eval(`document.querySelector('.page-head .day').innerText`)).includes('DAY 003'));
+  await page.shot(OUT + '04d-review-only-detail.png');
+  await page.goto(BASE + '/');
+  await page.waitFor(bodyHas('SmallTalk'));
+  await page.fullShot(OUT + '04e-review-only-today.png');
+  await page.goto(`${BASE}/study/${talk.id}`);
+  await page.waitFor(`document.querySelector('textarea#writing')`);
+  check('study page opens a review-only course', true);
+
+  // 3d. 상세도 같은 선택지를 쓴다. 즉시 멈추면 예약도 지워지고, 다시 시작하면 예약이 없다
+  await page.goto(`${BASE}/courses/${talk.id}`);
+  await page.waitFor(bodyHas('진행 멈추기'));
+  await click('button', '진행 멈추기');
+  await page.waitFor(`document.querySelector('.stop-picker')`);
+  check('reserved course offers stopping now', J(await stopChoices()) === J(['즉시 멈추기', '닫기']), J(await stopChoices()));
+  await click('.stop-picker button', '즉시 멈추기');
+  await page.waitFor(`!document.querySelector('.stop-picker') && ${bodyHas('시작 Day')}`);
+  check('stop now stops the course', (await courseNow()).isActive === false);
+  await click('button[type=submit]', '진행 시작');
+  await page.waitFor(`${bodyHas('진행 중, 오늘 DAY 001')}`);
+  check('restarted course has no reservation', !(await page.eval(bodyHas('이번 회차까지만'))) && !(await courseNow()).stopPlan);
+  for (const [width, mobile, shot] of [[390, true, '04f-stop-picker-detail.png'], [1280, false, '04g-stop-picker-detail-desktop.png']]) {
+    await page.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile });
+    await click('button', '진행 멈추기');
+    await page.waitFor(`document.querySelector('.stop-picker')`);
+    check(`course detail offers the same choices at ${width}px`, J(await stopChoices()) === THREE && await fits(), J(await stopChoices()));
+    await page.shot(OUT + shot);
+    await click('.stop-picker button', '닫기');
+    await page.waitFor(`!document.querySelector('.stop-picker')`);
+  }
+  await page.goto(BASE + '/courses');
+  await page.waitFor(bodyHas('SmallTalk'));
+  await openStop();
+  await page.eval(`(() => { document.querySelector('.stop-picker').scrollIntoView({ block: 'center' }); return true; })()`);
+  check('stop choices fit on desktop list', (await page.eval('innerWidth')) === 1280 && await fits());
+  await page.shot(OUT + '04h-stop-picker-list-desktop.png');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+
   // 4. 오늘 화면
   await page.goto(BASE + '/');
   await page.waitFor(`${bodyHas('기본동사 get')} && ${bodyHas('SmallTalk')}`);
