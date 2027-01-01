@@ -1,4 +1,5 @@
 @page "/study/{CourseId:long}"
+@using LongTerm7.Domain
 @implements IAsyncDisposable
 @inject ApiClient Api
 @inject SyncQueue Sync
@@ -25,7 +26,15 @@
     {
         <div class="card empty">
             <h1>오늘 복습할 카드가 없습니다</h1>
-            <p class="muted">@_course.Name 에 카드를 넣거나 진행을 시작하세요.</p>
+            @if (ReviewOnly is { } plan)
+            {
+                <p class="muted">@_course.Name · @Format.ReviewOnly(plan)</p>
+                <p class="muted">공부하지 않아도 내일로 넘어갑니다.</p>
+            }
+            else
+            {
+                <p class="muted">@_course.Name 에 카드를 넣거나 진행을 시작하세요.</p>
+            }
             <div class="actions">
                 <a class="btn btn-primary" href="courses/@CourseId">코스 열기</a>
                 <a class="btn" href="">오늘 목록</a>
@@ -35,9 +44,16 @@
     else if (_finished)
     {
         <div class="card finish">
-            <div class="day">@Format.Day(_course.Slots.FirstOrDefault()?.Day ?? _course.Day)</div>
+            @if (ReviewOnly is { } plan)
+            {
+                <ReviewOnlyDays Plan="plan" />
+            }
+            else
+            {
+                <div class="day">@Format.Day(_course.Slots.FirstOrDefault()?.Day ?? _course.Day)</div>
+            }
             <h1>@_course.Name 오늘 세트를 마쳤습니다</h1>
-            <p class="muted" style="margin-top:8px">카드 @_queue.Count(c => c.DoneToday)장을 오늘 복습했습니다. 내일은 다음 Day가 열립니다.</p>
+            <p class="muted" style="margin-top:8px">카드 @_queue.Count(c => c.DoneToday)장을 오늘 복습했습니다. @NextDayText</p>
             <div class="actions">
                 <a class="btn btn-primary" href="">오늘로 돌아가기</a>
                 <button type="button" class="btn" @onclick="RestartAll">처음부터 다시</button>
@@ -93,6 +109,10 @@
             <b>@Format.Day(card.Day)</b>
             <span>@card.SlotLabel</span>
             <span>@_course.Name</span>
+            @if (ReviewOnly is { } plan)
+            {
+                <span class="num">@Format.ReviewOnly(plan)</span>
+            }
             @if (CardSides.Reversed(Direction))
             {
                 <span class="dir-tag">@CardSides.Label(Direction)</span>
@@ -246,6 +266,16 @@
 
     private StudyCardDto? Current => _index >= 0 && _index < _queue.Count ? _queue[_index] : null;
     private CardDirection Direction => _course?.Direction ?? CardDirection.KoreanToEnglish;
+    private StopPlanDto? ReviewOnly => _course?.StopPlan is { ReviewOnly: true } plan ? plan : null;
+
+    // 완료 화면의 내일 안내. 멈춤 예약(§2.6)이 있으면 마지막 새 Day부터는 다음 Day가 열리지 않는다.
+    private string NextDayText => _course switch
+    {
+        { StopPlan: { ReviewOnly: true, DaysLeft: <= 1 } } => "마지막 복습까지 마쳐서 내일 이 코스는 자동으로 멈춥니다.",
+        { StopPlan: { } plan } c when c.Progress >= Schedule.LastNewDay(c.DayCount, plan.AfterRound) => $"이제 새 Day 없이 복습만 {plan.DaysLeft - 1}일 남았습니다.",
+        _ => "내일은 다음 Day가 열립니다.",
+    };
+
     private bool InQuestion => _course is { Cards.Count: > 0 } && !_finished && Current is not null;
     private int DoneCount => _queue.Count(c => c.DoneToday);
     private string Percent => _queue.Count == 0 ? "0" : (DoneCount * 100.0 / _queue.Count).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);

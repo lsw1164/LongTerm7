@@ -143,6 +143,80 @@ try {
   await page.waitFor(`document.querySelector('textarea#writing')`);
   check('study page opens a review-only course', true);
 
+  // 3c-2. 복습만 남은 코스의 오늘과 영작 화면. 카드 3장(Day 1~3)인 코스를 따로 만들어 진도를 옮겨 가며 보고, 끝나면 지운다
+  const json = (method, path, body) => api(path, { method, headers: { 'Content-Type': 'application/json' }, body: J(body) });
+  const reservedCourse = async () => {
+    const course = JSON.parse((await json('POST', '/api/courses', { name: '복습 코스', dayCapacity: 100 })).body);
+    await api(`/api/courses/${course.id}/import`, { method: 'POST', headers: { 'Content-Type': 'text/csv' }, body: 'korean,english\n하나,one\n둘,two\n셋,three' });
+    await json('POST', `/api/courses/${course.id}/activate`, { startProgress: 3 });
+    await api(`/api/courses/${course.id}/stop-after-round`, { method: 'POST' });
+    return course;
+  };
+  let only = await reservedCourse();
+  const onlyAt = (progress) => json('PUT', `/api/courses/${only.id}/progress`, { progress });
+  const onlyToday = async () => JSON.parse((await api(`/api/courses/${only.id}/today`)).body);
+  const sync = (cardId, grade, scheduleOffset, daysAgo = 0) => json('POST', '/api/sync',
+    { clientId: crypto.randomUUID(), cardId, text: 'x', submittedAt: new Date(Date.now() - daysAgo * 86400000).toISOString(), scheduleOffset, grade });
+  const homeCard = async () => {
+    await page.goto(BASE + '/');
+    await page.waitFor(bodyHas('복습 코스'));
+    return page.eval(`[...document.querySelectorAll('.today-card')].find(c => c.innerText.includes('복습 코스')).innerText`);
+  };
+  const studyText = async (query, wait) => {
+    await page.goto(`${BASE}/study/${only.id}${query}`);
+    await page.waitFor(wait);
+    return page.eval(`document.querySelector('.study').innerText`);
+  };
+
+  await onlyAt(4);
+  let text = await homeCard();
+  check('home shows only reviews are left instead of a day', /복습만 남음\s+28일/.test(text) && !/오늘\s+DAY/.test(text) && await fits(), J(text));
+  text = await studyText('', `document.querySelector('textarea#writing')`);
+  check('study header shows only reviews are left', text.includes('복습만 남음 · 28일') && await fits());
+  await page.shot(OUT + '04i-review-only-study.png');
+
+  await onlyAt(10);
+  text = await homeCard();
+  check('home says there is nothing to review on an empty day',
+    text.includes('오늘 복습할 카드가 없습니다') && !text.includes('아직 카드가 없습니다') && !text.includes('시작') && await fits(), J(text));
+  await page.fullShot(OUT + '04j-empty-day-today.png');
+  text = await studyText('', bodyHas('오늘 복습할 카드가 없습니다'));
+  check('study page explains the empty day', text.includes('복습만 남음 · 22일') && !text.includes('카드를 넣거나'), J(text));
+  await page.shot(OUT + '04k-empty-day-study.png');
+
+  await onlyAt(31);
+  const [lastCard] = (await onlyToday()).cards;
+  await sync(lastCard.cardId, 'Good', 28);
+  text = await studyText('?done=1', `document.querySelector('.finish')`);
+  check('finish on the last day says the course stops', text.includes('자동으로 멈춥니다') && !text.includes('다음 Day'), J(text));
+  await page.shot(OUT + '04l-last-day-finish.png');
+  await onlyAt(4);
+  for (const c of (await onlyToday()).cards) await sync(c.cardId, 'Good', c.offset);
+  text = await studyText('?done=1', `document.querySelector('.finish')`);
+  check('finish in the review-only period does not promise a new day', text.includes('새 Day 없이 복습만 27일') && !text.includes('다음 Day'), J(text));
+  await page.shot(OUT + '04m-review-only-finish.png');
+  await onlyAt(3);
+  text = await studyText('?done=1', `document.querySelector('.finish')`);
+  check('finish on the last new day says only reviews are left', text.includes('새 Day 없이 복습만 28일') && text.includes('DAY 003'), J(text));
+
+  // 빈 날에도 보강은 나온다: 어제 15일 후 칸에서 "다시"로 채점한 카드 (같은 날의 마지막 채점이 이기므로 새 코스 카드로 한다)
+  await api(`/api/courses/${only.id}`, { method: 'DELETE' });
+  only = await reservedCourse();
+  await sync((await onlyToday()).cards[0].cardId, 'Again', 28, 1);
+  await onlyAt(10);
+  text = await homeCard();
+  check('reinforcement on an empty day can be started', /보강\s+0 \/ 1/.test(text) && text.includes('오늘 복습할 카드가 없습니다') && text.includes('시작'), J(text));
+  await page.fullShot(OUT + '04n-empty-day-reinforce.png');
+  text = await studyText('', `document.querySelector('textarea#writing')`);
+  check('study opens the reinforcement card on an empty day', text.includes('보강') && text.includes('복습만 남음 · 22일'));
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 844, deviceScaleFactor: 1, mobile: false });
+  await homeCard();
+  await page.eval(`window.scrollTo(0, document.body.scrollHeight)`);
+  check('review-only home fits on desktop', (await page.eval('innerWidth')) === 1280 && await fits());
+  await page.shot(OUT + '04o-empty-day-reinforce-desktop.png');
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  await api(`/api/courses/${only.id}`, { method: 'DELETE' });
+
   // 3d. 상세도 같은 선택지를 쓴다. 즉시 멈추면 예약도 지워지고, 다시 시작하면 예약이 없다
   await page.goto(`${BASE}/courses/${talk.id}`);
   await page.waitFor(bodyHas('진행 멈추기'));

@@ -71,19 +71,37 @@ else
                         }
                     </p>
                 </div>
-                <div class="day">
-                    <small>오늘@(s.Round >= 2 ? $", {s.Round}회차" : null)</small>
-                    @Format.Day(s.Day)
-                </div>
+                @if (s.StopPlan is { ReviewOnly: true } plan)
+                {
+                    <ReviewOnlyDays Plan="plan" />
+                }
+                else
+                {
+                    <div class="day">
+                        <small>오늘@(s.Round >= 2 ? $", {s.Round}회차" : null)</small>
+                        @Format.Day(s.Day)
+                    </div>
+                }
             </div>
 
-            @if (s.Slots.Count == 0)
+            @if (NothingToReview(s) && s.ReinforceTotal == 0)
+            {
+                <p class="muted small" style="margin-top:12px">오늘 복습할 카드가 없습니다. 공부하지 않아도 내일로 넘어갑니다.</p>
+            }
+            else if (s.DayCount == 0)
             {
                 <p class="muted small" style="margin-top:12px">이 코스에는 아직 카드가 없습니다. <a href="courses/@s.CourseId">카드 추가하기</a></p>
             }
             else
             {
-                <SlotChips Slots="s.Slots" />
+                @if (NothingToReview(s))
+                {
+                    <p class="muted small" style="margin-top:12px">오늘 복습할 카드가 없습니다. 보강 카드만 있습니다.</p>
+                }
+                else
+                {
+                    <SlotChips Slots="s.Slots" />
+                }
                 @if (s.ReinforceTotal > 0 || s.ReinforceBacklog > 0)
                 {
                     <p class="reinforce-line small">
@@ -121,6 +139,9 @@ else
     // 7차 세트와 보강을 함께 센다
     private static int DoneOf(TodayCourseDto c) => c.Done + c.ReinforceDone;
     private static int TotalOf(TodayCourseDto c) => c.Total + c.ReinforceTotal;
+
+    // 복습만 남은 기간에는 오늘 세트가 비는 날이 있다. 칸이 있어도 카드가 0장일 수 있다 (§2.3)
+    private static bool NothingToReview(TodayCourseDto c) => c.StopPlan is { ReviewOnly: true } && c.Total == 0;
 
     private int DoneAll => _today?.Courses.Sum(DoneOf) ?? 0;
     private int TotalAll => _today?.Courses.Sum(TotalOf) ?? 0;

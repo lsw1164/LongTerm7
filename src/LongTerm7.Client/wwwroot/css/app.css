@@ -544,7 +544,7 @@ textarea.input { resize: vertical; min-height: 64px; line-height: 1.5; }
 
 .study-top a { color: var(--muted); }
 
-.study-meta { display: flex; align-items: baseline; gap: 10px; margin: 18px 0 6px; font-size: var(--fs-sm); color: var(--muted); }
+.study-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 18px 0 6px; font-size: var(--fs-sm); color: var(--muted); }
 .study-meta b { color: var(--ink); font-weight: 750; font-variant-numeric: tabular-nums; }
 
 .prompt {

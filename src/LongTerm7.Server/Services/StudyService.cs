@@ -10,6 +10,7 @@ public sealed class StudyService(AppDbContext db, TimeProvider time)
 {
     /// <summary>
     /// 오늘의 진도. 기준점이 지난 날이면 기준일부터 어제까지 공부한 날 수만큼 올리고, 기준점을 {진도, 오늘}로 옮겨 저장한다.
+    /// 복습만 남은 기간에는 복습할 카드가 없는 날도 센다 (§2.3).
     /// 멈춤 예약의 마지막 복습을 지났으면 여기서 코스를 멈춘다 (§2.6). 진행 중이 아니거나 방금 멈췄으면 null.
     /// </summary>
     /// <param name="dayCount">카드가 있는 마지막 Day. 카드가 없으면 0이고, 그때는 끝을 알 수 없어서 멈추지 않는다.</param>
@@ -60,6 +61,11 @@ public sealed class StudyService(AppDbContext db, TimeProvider time)
             .Distinct()
             .ToListAsync(ct);
         var n = ProgressRule.Current(anchorProgress, anchorDate, studied, today);
+        if (course.StopAfterRound is { } last)
+        {
+            var daysWithCards = await db.Cards.Where(c => c.CourseId == course.Id).Select(c => c.Day).Distinct().ToListAsync(ct);
+            if (daysWithCards.Count > 0) n = ProgressRule.CurrentUntilStop(anchorProgress, anchorDate, studied, today, last, daysWithCards.ToHashSet());
+        }
         course.AnchorProgress = n;
         course.AnchorDate = today;
         await db.SaveChangesAsync(ct);

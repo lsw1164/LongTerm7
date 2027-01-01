@@ -1,0 +1,10 @@
+@* 복습만 남은 코스에서 "오늘 DAY 096" 자리에 들어가는 상태 (docs/design.md §2.6). 남은 공부일 수는 오늘을 포함한다. *@
+
+<div class="day">
+    <small>복습만 남음</small>
+    @(Plan.DaysLeft)일
+</div>
+
+@code {
+    [Parameter, EditorRequired] public StopPlanDto Plan { get; set; } = default!;
+}
