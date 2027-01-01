@@ -21,6 +21,22 @@
             </span>
         </button>
     }
+    else
+    {
+        <button type="button" class="stop-option" disabled="@Busy" @onclick="OnCancelStop">
+            <b>예약 취소</b>
+            <span>
+                @if (Course.StopPlan.ReviewOnly)
+                {
+                    @:멈추지 않고, 오늘부터 다음 회차를 @Format.Day(1)부터 시작합니다.
+                }
+                else
+                {
+                    @:멈추지 않고, @Format.Day(Course.DayCount) 뒤에 다음 회차로 이어 갑니다.
+                }
+            </span>
+        </button>
+    }
     <button type="button" class="btn btn-quiet" @onclick="OnClose">닫기</button>
 </div>
 
@@ -32,6 +48,9 @@
     [Parameter] public EventCallback OnStopNow { get; set; }
 
     [Parameter] public EventCallback OnStopAfterRound { get; set; }
+
+    /// <summary>멈춤 예약을 취소한다. 예약한 코스에만 나온다.</summary>
+    [Parameter] public EventCallback OnCancelStop { get; set; }
 
     /// <summary>고르지 않고 닫는다.</summary>
     [Parameter] public EventCallback OnClose { get; set; }

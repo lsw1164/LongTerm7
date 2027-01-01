@@ -104,8 +104,18 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
         return SetAnchorAsync(course, startProgress, today, ct);
     }
 
+    /// <summary>오늘의 진도를 바꾼다. 멈춤 예약은 그대로 두고, 예약한 끝을 넘는 값이면 바꾸지 않고 이유를 돌려준다 (§2.6).</summary>
+    public async Task<string?> SetProgressAsync(Course course, int progress, string today, CancellationToken ct)
+    {
+        if (course.StopAfterRound is { } last && await LastDayAsync(course.Id, ct) is > 0 and var dayCount
+            && Schedule.LastReview(dayCount, last) is var end && progress > end)
+            return $"{last}회차까지만 하도록 예약해서 진도를 {end}까지만 바꿀 수 있습니다. 더 나아가려면 예약을 먼저 취소하세요.";
+        await SetAnchorAsync(course, progress, today, ct);
+        return null;
+    }
+
     /// <summary>오늘의 진도를 정한다: 기준점 = {progress, 오늘}. 멈춤 예약은 그대로 둔다.</summary>
-    public async Task SetAnchorAsync(Course course, int progress, string today, CancellationToken ct)
+    private async Task SetAnchorAsync(Course course, int progress, string today, CancellationToken ct)
     {
         course.IsActive = true;
         course.AnchorProgress = progress;
@@ -130,6 +140,20 @@ public sealed class CourseService(AppDbContext db, StudyService study, TimeProvi
         course.UpdatedAt = Now;
         await db.SaveChangesAsync(ct);
         return null;
+    }
+
+    /// <summary>
+    /// 멈춤 예약을 취소한다 (§2.6). 예약이 없거나 그사이 끝나서 멈췄으면 아무것도 바꾸지 않는다.
+    /// 복습만 남았으면 진도를 다음 회차 Day 1로 옮긴다. 그대로 두면 복습만 한 날만큼 다음 회차의 앞쪽 Day를 건너뛰기 때문이다.
+    /// </summary>
+    public async Task CancelStopAsync(Course course, string today, CancellationToken ct)
+    {
+        var dayCount = await LastDayAsync(course.Id, ct);
+        if (await study.CurrentProgressAsync(course, dayCount, today, ct) is not { } n) return;
+        if (course.StopAfterRound is not { } last) return;
+        course.StopAfterRound = null;
+        var nextRound = Schedule.LastNewDay(dayCount, last) + 1;
+        await SetAnchorAsync(course, dayCount == 0 ? n : Math.Min(n, nextRound), today, ct);
     }
 
     public async Task DeleteAsync(Course course, CancellationToken ct)

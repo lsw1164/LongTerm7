@@ -78,6 +78,10 @@ public sealed class ApiClient(HttpClient http, CookieAuthStateProvider auth)
     public Task<CourseDto> StopAfterRoundAsync(long id) =>
         SendAsync<CourseDto>(HttpMethod.Post, $"api/courses/{id}/stop-after-round", body: null);
 
+    /// <summary>멈춤 예약 취소.</summary>
+    public Task<CourseDto> CancelStopAsync(long id) =>
+        SendAsync<CourseDto>(HttpMethod.Delete, $"api/courses/{id}/stop-after-round", body: null);
+
     public Task<CourseDto> SetProgressAsync(long id, int progress) =>
         SendAsync<CourseDto>(HttpMethod.Put, $"api/courses/{id}/progress", new SetProgressRequest(progress));
 
