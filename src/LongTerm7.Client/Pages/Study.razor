@@ -272,7 +272,7 @@
     private string NextDayText => _course switch
     {
         { StopPlan: { ReviewOnly: true, DaysLeft: <= 1 } } => "마지막 복습까지 마쳐서 내일 이 코스는 자동으로 멈춥니다.",
-        { StopPlan: { } plan } c when c.Progress >= Schedule.LastNewDay(c.DayCount, plan.AfterRound) => $"이제 새 Day 없이 복습만 {plan.DaysLeft - 1}일 남았습니다.",
+        { StopPlan: { } plan } c when c.Progress >= Schedule.LastNewDay(c.DayCount, plan.AfterRound) => $"내일부터는 새 Day 없이 복습만 {plan.DaysLeft - 1}일 남습니다.",
         _ => "내일은 다음 Day가 열립니다.",
     };
 
