@@ -1,5 +1,6 @@
 @page "/courses/{Id:long}"
 @inject ApiClient Api
+@inject SyncQueue Sync
 @inject CsvExporter Exporter
 @inject BrowserInterop Browser
 @inject NavigationManager Nav
@@ -34,7 +35,7 @@ else
         @if (_course.IsActive && _course.Day is { } current)
         {
             <div class="day">
-                <small>오늘@(_course.Round >= 2 ? $", {_course.Round}회차" : null)</small>
+                <small>@(_course.StopPlan is { ReviewOnly: true } ? "복습만 남음" : "오늘")@(_course.Round >= 2 ? $", {_course.Round}회차" : null)</small>
                 @Format.Day(current)
             </div>
         }
@@ -44,20 +45,34 @@ else
         <h2 class="small" style="margin-bottom:12px">진행</h2>
         @if (_course.IsActive)
         {
+            <p class="course-status num">@Format.CourseStatus(_course)</p>
             <form class="actions" @onsubmit="SetProgressAsync" @onsubmit:preventDefault>
                 <label class="field" style="max-width:160px">
                     <span>오늘 진도</span>
                     <input class="input num" type="number" min="1" @bind="_progress" />
                 </label>
                 <button type="submit" class="btn" style="align-self:end" disabled="@_busy">진도 바꾸기</button>
-                <button type="button" class="btn btn-quiet" style="align-self:end" disabled="@_busy" @onclick="DeactivateAsync">진행 멈추기</button>
+                <button type="button" class="btn btn-quiet" style="align-self:end" aria-expanded="@(_stopping ? "true" : "false")"
+                        disabled="@_busy" @onclick="() => _stopping = !_stopping">진행 멈추기</button>
                 <a class="btn btn-primary" style="align-self:end" href="study/@Id">영작 시작</a>
             </form>
+            @if (_stopping)
+            {
+                <StopPicker Course="_course" Busy="_busy" OnStopNow="DeactivateAsync" OnStopAfterRound="StopAfterRoundAsync"
+                            OnCancelStop="CancelStopAsync" OnClose="() => _stopping = false" />
+            }
             <p class="hint" style="margin-top:10px">
-                진도는 공부한 날에만 1씩 오릅니다. 카드가 있는 마지막 Day(@_course.DayCount)를 지나면 다음 회차로 Day 1부터 다시 돕니다.
-                @if (_course.DayCount > 0)
+                @if (_course.StopPlan is { } plan)
                 {
-                    @($"예: 진도 {_course.DayCount + 1} = 2회차 {Format.Day(1)}.")
+                    @($"진도는 공부한 날과 복습할 카드가 없는 날에 1씩 오릅니다. {plan.AfterRound}회차의 마지막 Day({_course.DayCount})까지 한 뒤 남은 복습을 마치면 자동으로 멈춥니다.")
+                }
+                else
+                {
+                    @:진도는 공부한 날에만 1씩 오릅니다. 카드가 있는 마지막 Day(@_course.DayCount)를 지나면 다음 회차로 Day 1부터 다시 돕니다.
+                    @if (_course.DayCount > 0)
+                    {
+                        @($"예: 진도 {_course.DayCount + 1} = 2회차 {Format.Day(1)}.")
+                    }
                 }
             </p>
         }
@@ -211,6 +226,7 @@ else
     private long? _editingId;
     private int? _newAtDay; // 새 카드 폼을 연 Day 묶음. null이면 목록 위에 연다
     private CardForm _card = new();
+    private bool _stopping; // 멈추는 방법을 펼쳤다
     private bool _busy;
     private string? _error;
     private string? _notice;
@@ -235,9 +251,11 @@ else
     {
         _course = null;
         _cards = null;
+        _stopping = false;
         _error = null;
         try
         {
+            await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 진도에 먼저 들어가게 (D13)
             SetCourse(await Api.GetCourseAsync(Id));
             _cards = await Api.GetCardsAsync(Id);
         }
@@ -342,11 +360,23 @@ else
 
     private Task ActivateAsync() => RunAsync(async () => SetCourse(await Api.ActivateCourseAsync(Id, Math.Max(1, _progress))));
 
-    private Task DeactivateAsync() => RunAsync(async () => SetCourse(await Api.DeactivateCourseAsync(Id)));
+    private Task DeactivateAsync() => ChangeStopAsync(Api.DeactivateCourseAsync);
+
+    private Task StopAfterRoundAsync() => ChangeStopAsync(Api.StopAfterRoundAsync);
+
+    private Task CancelStopAsync() => ChangeStopAsync(Api.CancelStopAsync);
+
+    private Task ChangeStopAsync(Func<long, Task<CourseDto>> change) => RunAsync(async () =>
+    {
+        await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 바꾼 진도를 나중에 올리지 않게 (§2.6)
+        SetCourse(await change(Id));
+        _stopping = false;
+    });
 
     private Task SetProgressAsync() => RunAsync(async () =>
     {
         var progress = Math.Max(1, _progress);
+        await Sync.FlushBeforeLoadAsync(); // 늦은 제출이 바꾼 진도를 나중에 올리지 않게 (§2.6)
         SetCourse(await Api.SetProgressAsync(Id, progress));
         _notice = $"오늘 진도를 {progress}(으)로 바꿨습니다.";
     });

@@ -35,6 +35,9 @@ public sealed class Course
     public int? AnchorProgress { get; set; }
     public string? AnchorDate { get; set; }
 
+    /// <summary>멈춤 예약 (§2.6): 이 회차를 마치고 남은 복습까지 끝나면 멈춘다. null이면 예약이 없다.</summary>
+    public int? StopAfterRound { get; set; }
+
     public int SortOrder { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }

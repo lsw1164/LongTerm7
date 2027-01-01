@@ -55,7 +55,7 @@ public static class CourseEndpoints
             var start = request?.StartProgress ?? 1;
             if (start is < 1 or > CourseService.MaxProgress) return Problems.BadRequest($"시작 진도는 1~{CourseService.MaxProgress}이어야 합니다.");
             var today = users.Today(user);
-            await courses.SetAnchorAsync(course, start, today, ct);
+            await courses.ActivateAsync(course, start, today, ct);
             return Results.Ok(await courses.ToDtoAsync(course, today, ct));
         });
 
@@ -68,6 +68,28 @@ public static class CourseEndpoints
             return Results.Ok(await courses.ToDtoAsync(course, users.Today(user), ct));
         });
 
+        // 멈춤 예약: 이번 회차 끝까지 하고 멈추기 (§2.6)
+        api.MapPost("/courses/{id:long}/stop-after-round", async (long id, HttpContext http, CourseService courses, UserService users, CancellationToken ct) =>
+        {
+            var user = http.AppUser();
+            var course = await courses.Owned(user.Id).SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (course is null) return Problems.NotFound("코스");
+            var today = users.Today(user);
+            if (await courses.ReserveStopAsync(course, today, ct) is { } error) return Problems.BadRequest(error);
+            return Results.Ok(await courses.ToDtoAsync(course, today, ct));
+        });
+
+        // 멈춤 예약 취소 (§2.6)
+        api.MapDelete("/courses/{id:long}/stop-after-round", async (long id, HttpContext http, CourseService courses, UserService users, CancellationToken ct) =>
+        {
+            var user = http.AppUser();
+            var course = await courses.Owned(user.Id).SingleOrDefaultAsync(c => c.Id == id, ct);
+            if (course is null) return Problems.NotFound("코스");
+            var today = users.Today(user);
+            await courses.CancelStopAsync(course, today, ct);
+            return Results.Ok(await courses.ToDtoAsync(course, today, ct));
+        });
+
         api.MapPut("/courses/{id:long}/progress", async (long id, SetProgressRequest request, HttpContext http, CourseService courses, UserService users, CancellationToken ct) =>
         {
             var user = http.AppUser();
@@ -76,7 +98,7 @@ public static class CourseEndpoints
             if (!course.IsActive) return Problems.BadRequest("진행 중인 코스만 진도를 바꿀 수 있습니다.");
             if (request.Progress is < 1 or > CourseService.MaxProgress) return Problems.BadRequest($"진도는 1~{CourseService.MaxProgress}이어야 합니다.");
             var today = users.Today(user);
-            await courses.SetAnchorAsync(course, request.Progress, today, ct);
+            if (await courses.SetProgressAsync(course, request.Progress, today, ct) is { } error) return Problems.BadRequest(error);
             return Results.Ok(await courses.ToDtoAsync(course, today, ct));
         });
 

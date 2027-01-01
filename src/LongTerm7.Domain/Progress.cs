@@ -16,4 +16,26 @@ public static class ProgressRule
             .Count();
         return anchorProgress + studied;
     }
+
+    /// <summary>
+    /// 멈춤 예약(§2.6)이 있는 코스의 오늘의 진도. <see cref="Current"/>와 같지만, 오늘 세트의 카드가 0장인 날은
+    /// 공부하지 않아도 1 오른다. 기준일부터 어제까지 달력으로 하루씩 세므로 하루에 많아야 1 오르고, 며칠 만에 열어도 날마다 연 것과 같다.
+    /// 마지막 복습을 지나면 더 세지 않는다.
+    /// </summary>
+    /// <param name="daysWithCards">카드가 있는 Day. 비어 있으면 안 된다.</param>
+    public static int CurrentUntilStop(
+        int anchorProgress, string anchorDate, IEnumerable<string> studyDates, string today, int stopAfterRound, IReadOnlySet<int> daysWithCards)
+    {
+        var dayCount = daysWithCards.Max();
+        var end = Schedule.LastReviewProgress(dayCount, stopAfterRound);
+        var studied = studyDates.ToHashSet();
+        var n = anchorProgress;
+        for (var date = anchorDate; n <= end && string.CompareOrdinal(date, today) < 0; date = StudyClock.AddDays(date, 1))
+        {
+            if (studied.Contains(date) || !HasCards(n)) n++;
+        }
+        return n;
+
+        bool HasCards(int progress) => Schedule.Slots(progress, dayCount, stopAfterRound).Any(s => daysWithCards.Contains(s.Day));
+    }
 }

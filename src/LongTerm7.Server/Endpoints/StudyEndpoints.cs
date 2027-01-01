@@ -16,7 +16,10 @@ public static class StudyEndpoints
             var today = users.Today(user);
             var active = await courses.Owned(user.Id).Where(c => c.IsActive).OrderBy(c => c.SortOrder).ThenBy(c => c.Id).ToListAsync(ct);
             var result = new List<TodayCourseDto>(active.Count);
-            foreach (var course in active) result.Add(await study.TodayAsync(course, today, ct));
+            foreach (var course in active)
+            {
+                if (await study.TodayAsync(course, today, ct) is { } set) result.Add(set); // 멈춤 예약이 끝난 코스는 빠진다
+            }
             return Results.Ok(new TodayDto(today, result));
         });
 
@@ -25,8 +28,9 @@ public static class StudyEndpoints
             var user = http.AppUser();
             var course = await courses.Owned(user.Id).SingleOrDefaultAsync(c => c.Id == id, ct);
             if (course is null) return Problems.NotFound("코스");
-            if (!course.IsActive) return Problems.BadRequest("진행 중인 코스가 아닙니다. 코스 목록에서 진행을 켜세요.");
-            return Results.Ok(await study.TodayAsync(course, users.Today(user), ct));
+            return await study.TodayAsync(course, users.Today(user), ct) is { } set
+                ? Results.Ok(set)
+                : Problems.BadRequest("진행 중인 코스가 아닙니다. 코스 목록에서 진행을 켜세요.");
         });
 
         // 동기화 한 건: 제출 하나와 그 채점 (D13). 기기에 쌓였다가 늦게 올 수 있다.
